@@ -5,6 +5,7 @@ export interface VehicleMaterialSet {
   bodyWhite: THREE.MeshStandardMaterial;
   carbon: THREE.MeshStandardMaterial;
   carbonGloss: THREE.MeshStandardMaterial;
+  haloSatin: THREE.MeshStandardMaterial;
   rubber: THREE.MeshStandardMaterial;
   tyreStripe: THREE.MeshStandardMaterial;
   rimMetal: THREE.MeshStandardMaterial;
@@ -22,64 +23,69 @@ export interface VehicleMaterialSet {
 export function createVehicleMaterials(): VehicleMaterialSet {
   return {
     bodyRed: new THREE.MeshStandardMaterial({
-      color: '#dc1410',
-      roughness: 0.24,
-      metalness: 0.16,
+      color: '#d4120e',
+      roughness: 0.22,
+      metalness: 0.18,
     }),
     bodyWhite: new THREE.MeshStandardMaterial({
       color: '#f1f5f9',
-      roughness: 0.3,
+      roughness: 0.28,
       metalness: 0.1,
     }),
     carbon: new THREE.MeshStandardMaterial({
-      color: '#191c24',
-      roughness: 0.46,
-      metalness: 0.3,
+      color: '#181b22',
+      roughness: 0.52,
+      metalness: 0.24,
     }),
     carbonGloss: new THREE.MeshStandardMaterial({
       color: '#12151c',
-      roughness: 0.28,
-      metalness: 0.4,
+      roughness: 0.34,
+      metalness: 0.32,
+    }),
+    haloSatin: new THREE.MeshStandardMaterial({
+      color: '#181b22',
+      roughness: 0.5,
+      metalness: 0.22,
     }),
     rubber: new THREE.MeshStandardMaterial({
-      color: '#181a20',
-      roughness: 0.84,
-      metalness: 0.05,
+      color: '#181a1f',
+      roughness: 0.88,
+      metalness: 0.04,
     }),
     tyreStripe: new THREE.MeshStandardMaterial({
-      color: '#ef4444',
-      roughness: 0.5,
-      metalness: 0.1,
+      color: '#e11d48',
+      roughness: 0.55,
+      metalness: 0.08,
     }),
     rimMetal: new THREE.MeshStandardMaterial({
-      color: '#94a3b8',
-      roughness: 0.28,
+      color: '#8e99a8',
+      roughness: 0.3,
       metalness: 0.85,
     }),
     hubNut: new THREE.MeshStandardMaterial({
-      color: '#dc1410',
-      roughness: 0.3,
+      color: '#d4120e',
+      roughness: 0.28,
       metalness: 0.65,
     }),
     suspension: new THREE.MeshStandardMaterial({
-      color: '#222631',
-      roughness: 0.38,
-      metalness: 0.55,
+      color: '#20242e',
+      roughness: 0.42,
+      metalness: 0.48,
     }),
     cockpitPadding: new THREE.MeshStandardMaterial({
-      color: '#12141a',
-      roughness: 0.9,
-      metalness: 0.04,
+      color: '#13151b',
+      roughness: 0.92,
+      metalness: 0.03,
     }),
     mirrorGlass: new THREE.MeshStandardMaterial({
       color: '#cbd5e1',
-      roughness: 0.08,
-      metalness: 0.95,
+      roughness: 0.06,
+      metalness: 0.96,
     }),
     steeringDisplay: new THREE.MeshStandardMaterial({
       color: '#0f172a',
       emissive: '#0ea5e9',
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.38,
       roughness: 0.25,
       metalness: 0.3,
     }),

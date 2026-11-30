@@ -6,6 +6,9 @@ import type { VehicleSpec } from './types';
  * Local coordinate convention:
  *   +X = Right, +Y = Up, -Z = Forward (racing direction).
  *   Origin (0, 0, 0) = asphalt contact plane at wheelbase centre.
+ *
+ * Camera FOV note:
+ *   Three.js PerspectiveCamera uses VERTICAL FOV in degrees (default 65°, range 50°–90°).
  */
 export const VEHICLE_CONFIG: VehicleSpec = {
   id: 'av-01-formula',
@@ -20,14 +23,18 @@ export const VEHICLE_CONFIG: VehicleSpec = {
     tyreDiameterMeters: 0.72,
     frontTyreWidthMeters: 0.3,
     rearTyreWidthMeters: 0.4,
+    underfloorClearanceMeters: 0.085,
   },
   mounts: {
-    cockpitCameraOffset: [0, 0.9, 0.18],
-    cockpitCameraTargetOffset: [0, 0.78, -18],
+    cockpitCameraOffset: [0, 0.69, 0.16],
+    cockpitCameraTargetOffset: [0, -0.25, -17.84],
+    cockpitCameraPitchDeg: -3.0,
     centreOfMassOffset: [0, 0.31, 0.14],
-    steeringWheelPivot: [0, 0.62, -0.34],
-    steeringWheelTiltRad: -0.38,
-    rearWingFlapPivot: [0, 0.96, 2.38],
+    steeringWheelPivot: [0, 0.55, -0.34],
+    steeringWheelTiltRad: -0.34,
+    rearWingFlapPivot: [0, 0.94, 2.38],
+    mirrorCameraLeft: [-0.43, 0.63, -0.34],
+    mirrorCameraRight: [0.43, 0.63, -0.34],
   },
   wheels: {
     fl: {

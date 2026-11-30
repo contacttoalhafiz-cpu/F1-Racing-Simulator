@@ -10,7 +10,7 @@ import { useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 /**
- * Synchronizes the R3F PerspectiveCamera with user FOV and inspection camera mode.
+ * Synchronizes the R3F PerspectiveCamera with user vertical FOV and inspection camera mode.
  * Supports full circuit overview, trackside views, static cockpit mount,
  * and interactive OrbitControls exclusively in Car Inspection mode.
  */
@@ -20,6 +20,7 @@ export function CameraRig() {
   const cameraPreset = useSettingsStore((state) => state.cameraPreset);
   const inspectionCamera = useSessionStore((state) => state.inspectionCamera);
   const setInspectionCamera = useSessionStore((state) => state.setInspectionCamera);
+  const cockpitDebugOverrides = useSessionStore((state) => state.cockpitDebugOverrides);
   const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export function CameraRig() {
       const { position, target } = getWorldCockpitMount(
         trackData.carSpawn.position,
         trackData.carSpawn.rotationY,
+        cockpitDebugOverrides,
       );
       camera.position.copy(position);
       camera.lookAt(target);
@@ -67,13 +69,15 @@ export function CameraRig() {
       camera.near =
         inspectionCamera === 'overview'
           ? 8
-          : inspectionCamera === 'cockpit' || inspectionCamera === 'car-inspection'
-            ? 0.15
-            : 0.35;
+          : inspectionCamera === 'cockpit'
+            ? 0.08
+            : inspectionCamera === 'car-inspection'
+              ? 0.15
+              : 0.35;
       camera.far = 3200;
       camera.updateProjectionMatrix();
     }
-  }, [camera, cockpitFov, inspectionCamera, trackData]);
+  }, [camera, cockpitFov, inspectionCamera, trackData, cockpitDebugOverrides]);
 
   if (inspectionCamera === 'car-inspection') {
     return (

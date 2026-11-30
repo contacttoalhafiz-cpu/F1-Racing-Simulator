@@ -21,6 +21,7 @@ export const GAME_CONFIG = {
   version: '0.1.0-alpha',
   milestone: 'Task 1.2B // Circuit Realism & Scale',
   sceneBackground: '#0f1218',
+  /** Vertical FOV in degrees (Three.js PerspectiveCamera uses vertical FOV). */
   defaultFov: 65,
   minFov: 50,
   maxFov: 90,
@@ -44,8 +45,8 @@ export const GAME_CONFIG = {
       target: [50, 3, 280] as [number, number, number],
     },
     cockpit: {
-      position: [0, 0.9, 0.18] as [number, number, number],
-      target: [0, 0.78, -18] as [number, number, number],
+      position: [0, 0.69, 0.16] as [number, number, number],
+      target: [0, -0.25, -17.84] as [number, number, number],
     },
     'car-inspection': {
       position: [-3.8, 1.75, -4.4] as [number, number, number],
