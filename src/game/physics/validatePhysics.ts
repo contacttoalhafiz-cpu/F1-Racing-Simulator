@@ -12,6 +12,7 @@ import {
   validateVegetationPlacement,
 } from '@/game/track/VegetationPlacement';
 import { getLocalCockpitMount } from '@/game/vehicle/VehicleMounts';
+import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
 import { InputManager } from './InputManager';
 import { TrackCollision } from './TrackCollision';
 import type { DriverInputs } from './types';
@@ -585,18 +586,19 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
   }
 
-  // 39. Actual Three.js Object3D driverEyeMount matrixWorld synchronization
+  // 39. Actual Three.js Object3D driverEyeMount world forward & local sync at spawn
   {
     const chassis = new THREE.Group();
+    chassis.position.set(spawnPos[0], spawnPos[1], spawnPos[2]);
+    chassis.rotation.set(0, spawnYaw, 0, 'YXZ');
+    chassis.updateMatrixWorld(true);
+
     const eyeMount = new THREE.Object3D();
     const local = getLocalCockpitMount();
+    const pitchRad = THREE.MathUtils.degToRad(VEHICLE_CONFIG.mounts.cockpitCameraPitchDeg);
     eyeMount.position.copy(local.position);
-    eyeMount.lookAt(local.target);
-    eyeMount.rotateY(Math.PI);
+    eyeMount.rotation.set(pitchRad, 0, 0, 'YXZ');
     chassis.add(eyeMount);
-
-    chassis.position.set(123.4, 0.16, 318.2);
-    chassis.quaternion.setFromEuler(new THREE.Euler(0.02, -1.57, -0.03, 'YXZ'));
     chassis.updateMatrixWorld(true);
 
     const camWorldPos = new THREE.Vector3();
@@ -604,18 +606,18 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     eyeMount.getWorldPosition(camWorldPos);
     eyeMount.getWorldQuaternion(camWorldQuat);
 
+    const chassisFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(chassis.quaternion).setY(0).normalize();
+    const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camWorldQuat).setY(0).normalize();
+    const headingErrDeg = THREE.MathUtils.radToDeg(chassisFwd.angleTo(camFwd));
+
     const invMat = chassis.matrixWorld.clone().invert();
     const recoveredLocal = camWorldPos.clone().applyMatrix4(invMat);
     const errMm = recoveredLocal.distanceTo(local.position) * 1000;
-    const chassisQuat = new THREE.Quaternion();
-    chassis.getWorldQuaternion(chassisQuat);
-    const localCamQuat = chassisQuat.clone().invert().multiply(camWorldQuat);
-    const errDeg = THREE.MathUtils.radToDeg(localCamQuat.angleTo(eyeMount.quaternion));
 
     checks.push({
-      name: '39. Object3D driverEyeMount matrixWorld sync',
-      passed: errMm < 1e-4 && errDeg < 1e-4,
-      detail: `errPos=${errMm.toExponential(2)}mm, errRot=${errDeg.toExponential(2)}°`,
+      name: '39. Object3D driverEyeMount world forward & local sync',
+      passed: errMm < 1e-4 && headingErrDeg < 1e-4,
+      detail: `errPos=${errMm.toExponential(2)}mm, headingErr=${headingErrDeg.toExponential(2)}°`,
     });
   }
 
@@ -630,6 +632,40 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
       name: '40. High-speed steering tap & recovery',
       passed: pre.speedKmh > 240 && yawRate < 0.05 && post.speedKmh > 230,
       detail: `pre=${pre.speedKmh.toFixed(1)}km/h, post=${post.speedKmh.toFixed(1)}km/h, yawRate=${yawRate.toFixed(4)}`,
+    });
+  }
+
+  // 41. High-speed positive understeer gradient (front approaches limit before rear)
+  {
+    const e = makeEngine();
+    stepSeconds(e, 4.5, 60, { throttle: 1 });
+    const s = stepSeconds(e, 0.75, 60, { throttle: 0.75, steer: 0.4 });
+    const d = e.getDebugSnapshot();
+    const aFrontDeg = (Math.abs(d.wheels.fl.slipAngleRad) + Math.abs(d.wheels.fr.slipAngleRad)) * 28.6479;
+    const aRearDeg = (Math.abs(d.wheels.rl.slipAngleRad) + Math.abs(d.wheels.rr.slipAngleRad)) * 28.6479;
+    const usGrad = aFrontDeg - aRearDeg;
+    checks.push({
+      name: '41. High-speed positive understeer gradient (~220 km/h)',
+      passed: s.speedKmh > 200 && Math.abs(s.lateralG) > 1.1 && usGrad > 0.25 && usGrad < 3.0,
+      detail: `spd=${s.speedKmh.toFixed(0)}km/h, latG=${s.lateralG.toFixed(2)}g, aF=${aFrontDeg.toFixed(2)}°, aR=${aRearDeg.toFixed(2)}°, US=+${usGrad.toFixed(2)}°`,
+    });
+  }
+
+  // 42. Camera mode transition orientation isolation
+  {
+    const cockpit = computeCockpitWorldTransform({
+      position: spawnPos,
+      yaw: spawnYaw,
+      pitchRad: 0,
+      rollRad: 0,
+    });
+    const fwd = cockpit.target.clone().sub(cockpit.position).setY(0).normalize();
+    const expectedFwd = new THREE.Vector3(-Math.sin(spawnYaw), 0, -Math.cos(spawnYaw)).normalize();
+    const errDeg = THREE.MathUtils.radToDeg(fwd.angleTo(expectedFwd));
+    checks.push({
+      name: '42. Camera transition forward-axis alignment',
+      passed: errDeg < 0.01,
+      detail: `headingAlignmentErr=${errDeg.toExponential(2)}°`,
     });
   }
 

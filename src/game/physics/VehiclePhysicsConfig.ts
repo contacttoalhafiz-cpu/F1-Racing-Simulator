@@ -22,7 +22,7 @@ export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
   damperRearNSPerM: 7100,
   dragAreaCdA: 1.02,
   downforceAreaClA: 3.6,
-  frontAeroBalance: 0.45,
+  frontAeroBalance: 0.435,
   rollingResistanceCoeff: 0.015,
   maxBrakeForceN: 24000,
   brakeBiasFront: 0.72,

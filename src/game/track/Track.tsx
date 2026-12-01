@@ -120,11 +120,25 @@ export const Track = memo(function Track() {
   }, [trackData]);
 
   useFrame(({ camera }, delta) => {
-    if (isPaused) return;
-
-    renderFrameRef.current += 1;
     const sessionState = useSessionStore.getState();
     const settingsState = useSettingsStore.getState();
+
+    if (isPaused) {
+      updateDrivenCamera(
+        camera,
+        carRef.current,
+        liveVehiclePose,
+        sessionState.inspectionCamera,
+        0,
+        chaseStateRef.current,
+        settingsState.cockpitFov,
+        settingsState.chaseFov,
+        settingsState.chaseFixedDistance,
+      );
+      return;
+    }
+
+    renderFrameRef.current += 1;
 
     // 1. Read input
     const inputs = inputManager.sample(delta, physics.getSpeedMs() * 3.6);

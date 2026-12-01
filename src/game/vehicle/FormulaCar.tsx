@@ -72,17 +72,17 @@ export const FormulaCar = memo(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Keep local driver-eye Object3D mount synchronized with cockpit calibration overrides
+    // Keep local driver-eye Object3D mount synchronized with cockpit calibration overrides.
+    // Vehicle forward is -Z and Three.js cameras look down local -Z, so local yaw=0, roll=0
+    // aims straight ahead along the vehicle centerline with exact local pitch.
     useLayoutEffect(() => {
       const mount = driverEyeMountRef.current;
       if (!mount) return;
       const local = getLocalCockpitMount(cockpitDebugOverrides);
+      const pitchDeg =
+        cockpitDebugOverrides?.pitchDeg ?? VEHICLE_CONFIG.mounts.cockpitCameraPitchDeg;
       mount.position.copy(local.position);
-      mount.up.set(0, 1, 0);
-      mount.lookAt(local.target);
-      // Three.js Object3D.lookAt points +Z toward target, whereas Camera looks down -Z;
-      // rotateY(PI) aligns the mount's -Z axis with the forward look direction.
-      mount.rotateY(Math.PI);
+      mount.rotation.set(THREE.MathUtils.degToRad(pitchDeg), 0, 0, 'YXZ');
     }, [cockpitDebugOverrides]);
 
     useImperativeHandle(

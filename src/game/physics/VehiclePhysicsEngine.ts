@@ -488,8 +488,10 @@ export class VehiclePhysicsEngine {
       const muPeak = 1.88 * surf.frictionMultiplier * loadSensitivity * axleGripBalance;
       const maxGripN = normalLoadN * muPeak;
 
+      const corneringStiffness = wCfg.isFront ? 10.1 : 10.7;
       const rawFx = maxGripN * Math.sin(1.42 * Math.atan(10.5 * slipRatio));
-      const rawFy = -maxGripN * lowSpeedFade * Math.sin(1.4 * Math.atan(10.5 * slipAngle));
+      const rawFy =
+        -maxGripN * lowSpeedFade * Math.sin(1.4 * Math.atan(corneringStiffness * slipAngle));
 
       const combinedMag = Math.hypot(rawFx, rawFy);
       const scale = combinedMag > maxGripN && combinedMag > 1e-6 ? maxGripN / combinedMag : 1;
