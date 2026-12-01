@@ -118,7 +118,7 @@ export class InputManager {
     this.outputSteer = 0;
   }
 
-  public sample(dt: number): DriverInputs {
+  public sample(dt: number, speedKmh = 0): DriverInputs {
     const clampedDt = Math.min(0.05, Math.max(0, dt));
 
     let targetThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
@@ -129,9 +129,11 @@ export class InputManager {
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const kbTarget = left - right;
 
-    // Progressive keyboard steering buildup & crisp return-to-centre
+    // Speed-sensitive keyboard steering buildup (responsive low speed, finer high speed)
+    const speedFactor = Math.min(1, Math.max(0, speedKmh) / 220);
+    const speedBuildScale = 1 - speedFactor * 0.44;
     if (kbTarget !== 0) {
-      const buildRate = 4.2 * this.steeringSensitivity * clampedDt;
+      const buildRate = 4.2 * speedBuildScale * this.steeringSensitivity * clampedDt;
       if (Math.sign(kbTarget) !== Math.sign(this.keyboardSteer) && this.keyboardSteer !== 0) {
         this.keyboardSteer += Math.sign(kbTarget) * buildRate * 1.9;
       } else {

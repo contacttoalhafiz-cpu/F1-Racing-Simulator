@@ -46,7 +46,7 @@ const DEFAULT_SETTINGS = {
   shadowsEnabled: true,
   cockpitFov: GAME_CONFIG.defaultFov,
   chaseFov: GAME_CONFIG.defaultChaseFov,
-  chaseFixedDistance: false,
+  chaseFixedDistance: true,
   cockpitHeadMovement: false,
   hudVisible: true,
   hudScale: 1.0,

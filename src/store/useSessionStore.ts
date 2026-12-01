@@ -4,9 +4,11 @@ import type { VehicleTelemetryState } from '@/game/physics/types';
 import type { CockpitDebugOverrides } from '@/game/vehicle/types';
 
 export type EngineStatus = 'idle' | 'initializing' | 'ready' | 'error';
+export type SyncRenderMode = 'interpolated' | 'raw';
 
 export interface LiveVehiclePose {
   position: [number, number, number];
+  quaternion: [number, number, number, number];
   yaw: number;
   pitchRad: number;
   rollRad: number;
@@ -15,18 +17,55 @@ export interface LiveVehiclePose {
   lateralG: number;
 }
 
-/**
- * Shared mutable pose updated every animation frame by the physics loop
- * so CameraRig can track the moving car with zero React re-renders.
- */
+export interface SyncDiagnosticsSnapshot {
+  renderFrame: number;
+  physicsTick: number;
+  substepsThisFrame: number;
+  fixedDt: number;
+  renderDelta: number;
+  accumulator: number;
+  alpha: number;
+  prevPhysicsPos: [number, number, number];
+  currPhysicsPos: [number, number, number];
+  interpRenderPos: [number, number, number];
+  actualChassisPos: [number, number, number];
+  cameraWorldPos: [number, number, number];
+  actualChaseDist: number;
+  cockpitLocalPosErrMm: number;
+  cockpitLocalRotErrDeg: number;
+  speedKmh: number;
+  frameTimeMs: number;
+}
+
 export const liveVehiclePose: LiveVehiclePose = {
   position: [0, 0.16, 0],
+  quaternion: [0, 0, 0, 1],
   yaw: 0,
   pitchRad: 0,
   rollRad: 0,
   speedMs: 0,
   longitudinalG: 0,
   lateralG: 0,
+};
+
+export const liveSyncDiagnostics: SyncDiagnosticsSnapshot = {
+  renderFrame: 0,
+  physicsTick: 0,
+  substepsThisFrame: 0,
+  fixedDt: 1 / 120,
+  renderDelta: 0,
+  accumulator: 0,
+  alpha: 0,
+  prevPhysicsPos: [0, 0.16, 0],
+  currPhysicsPos: [0, 0.16, 0],
+  interpRenderPos: [0, 0.16, 0],
+  actualChassisPos: [0, 0.16, 0],
+  cameraWorldPos: [0, 0, 0],
+  actualChaseDist: 5.35,
+  cockpitLocalPosErrMm: 0,
+  cockpitLocalRotErrDeg: 0,
+  speedKmh: 0,
+  frameTimeMs: 16.67,
 };
 
 export interface SessionState {
@@ -37,6 +76,8 @@ export interface SessionState {
   isPaused: boolean;
   debugOverlayEnabled: boolean;
   physicsDebugEnabled: boolean;
+  syncDebugEnabled: boolean;
+  syncRenderMode: SyncRenderMode;
   cockpitDebugOverrides: CockpitDebugOverrides | null;
   telemetry: VehicleTelemetryState | null;
   resetSignal: number;
@@ -46,6 +87,8 @@ export interface SessionState {
   setIsPaused: (paused: boolean) => void;
   setDebugOverlayEnabled: (enabled: boolean) => void;
   setPhysicsDebugEnabled: (enabled: boolean) => void;
+  setSyncDebugEnabled: (enabled: boolean) => void;
+  setSyncRenderMode: (mode: SyncRenderMode) => void;
   setCockpitDebugOverrides: (overrides: CockpitDebugOverrides | null) => void;
   setTelemetry: (telemetry: VehicleTelemetryState | null) => void;
   triggerVehicleReset: () => void;
@@ -60,6 +103,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   isPaused: false,
   debugOverlayEnabled: false,
   physicsDebugEnabled: false,
+  syncDebugEnabled: false,
+  syncRenderMode: 'interpolated',
   cockpitDebugOverrides: null,
   telemetry: null,
   resetSignal: 0,
@@ -70,6 +115,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   setIsPaused: (isPaused) => set({ isPaused }),
   setDebugOverlayEnabled: (debugOverlayEnabled) => set({ debugOverlayEnabled }),
   setPhysicsDebugEnabled: (physicsDebugEnabled) => set({ physicsDebugEnabled }),
+  setSyncDebugEnabled: (syncDebugEnabled) => set({ syncDebugEnabled }),
+  setSyncRenderMode: (syncRenderMode) => set({ syncRenderMode }),
   setCockpitDebugOverrides: (cockpitDebugOverrides) => set({ cockpitDebugOverrides }),
   setTelemetry: (telemetry) => set({ telemetry }),
   triggerVehicleReset: () => set((s) => ({ resetSignal: s.resetSignal + 1 })),
@@ -80,6 +127,8 @@ export const useSessionStore = create<SessionState>((set) => ({
       isPaused: false,
       debugOverlayEnabled: false,
       physicsDebugEnabled: false,
+      syncDebugEnabled: false,
+      syncRenderMode: 'interpolated',
       cockpitDebugOverrides: null,
       telemetry: null,
     }),

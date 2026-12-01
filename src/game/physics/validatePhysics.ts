@@ -373,7 +373,7 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
   {
     const e = makeEngine();
     stepSeconds(e, 2.0, 60, { throttle: 1 });
-    const s = stepSeconds(e, 1.2, 60, { throttle: 0.7, steer: 0.35 });
+    const s = stepSeconds(e, 1.2, 60, { throttle: 0.7, steer: 0.45 });
     checks.push({
       name: '24. Sustained cornering grip',
       passed: Math.abs(s.lateralG) > 0.8 && s.speedKmh > 80,
@@ -492,8 +492,8 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
     checks.push({
       name: '33. Chase camera bounded during sustained acceleration',
-      passed: measuredDists[4] <= 5.11,
-      detail: `300km/h horizDist=${measuredDists[4].toFixed(3)}m (max 5.10m)`,
+      passed: measuredDists[4] <= CHASE_BASE_DISTANCE_M + CHASE_MAX_SPEED_OFFSET_M + 0.01,
+      detail: `300km/h horizDist=${measuredDists[4].toFixed(3)}m (max ${(CHASE_BASE_DISTANCE_M + CHASE_MAX_SPEED_OFFSET_M).toFixed(2)}m)`,
     });
   }
 
@@ -564,6 +564,72 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
       name: '37. Complete circuit obstacle clearance (3.98 km)',
       passed: obstacleHits === 0,
       detail: `obstacleHits=${obstacleHits}`,
+    });
+  }
+
+  // 38. Irregular frame-time interpolation monotonicity (no backward oscillation)
+  {
+    const e = makeEngine();
+    const dts = [0.004, 0.021, 0.007, 0.033, 0.016, 0.008, 0.019, 0.011];
+    let prevX = spawnPos[0];
+    let backwardJumps = 0;
+    for (let i = 0; i < 120; i++) {
+      const s = e.stepFrame(dts[i % dts.length], { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+      if (s.position[0] < prevX - 1e-6) backwardJumps += 1;
+      prevX = s.position[0];
+    }
+    checks.push({
+      name: '38. Irregular frame-time interpolation monotonicity',
+      passed: backwardJumps === 0 && prevX > spawnPos[0] + 10,
+      detail: `backwardJumps=${backwardJumps}, distance=${(prevX - spawnPos[0]).toFixed(2)}m`,
+    });
+  }
+
+  // 39. Actual Three.js Object3D driverEyeMount matrixWorld synchronization
+  {
+    const chassis = new THREE.Group();
+    const eyeMount = new THREE.Object3D();
+    const local = getLocalCockpitMount();
+    eyeMount.position.copy(local.position);
+    eyeMount.lookAt(local.target);
+    eyeMount.rotateY(Math.PI);
+    chassis.add(eyeMount);
+
+    chassis.position.set(123.4, 0.16, 318.2);
+    chassis.quaternion.setFromEuler(new THREE.Euler(0.02, -1.57, -0.03, 'YXZ'));
+    chassis.updateMatrixWorld(true);
+
+    const camWorldPos = new THREE.Vector3();
+    const camWorldQuat = new THREE.Quaternion();
+    eyeMount.getWorldPosition(camWorldPos);
+    eyeMount.getWorldQuaternion(camWorldQuat);
+
+    const invMat = chassis.matrixWorld.clone().invert();
+    const recoveredLocal = camWorldPos.clone().applyMatrix4(invMat);
+    const errMm = recoveredLocal.distanceTo(local.position) * 1000;
+    const chassisQuat = new THREE.Quaternion();
+    chassis.getWorldQuaternion(chassisQuat);
+    const localCamQuat = chassisQuat.clone().invert().multiply(camWorldQuat);
+    const errDeg = THREE.MathUtils.radToDeg(localCamQuat.angleTo(eyeMount.quaternion));
+
+    checks.push({
+      name: '39. Object3D driverEyeMount matrixWorld sync',
+      passed: errMm < 1e-4 && errDeg < 1e-4,
+      detail: `errPos=${errMm.toExponential(2)}mm, errRot=${errDeg.toExponential(2)}°`,
+    });
+  }
+
+  // 40. High-speed steering tap recovery (no excessive oversteer)
+  {
+    const e = makeEngine();
+    const pre = stepSeconds(e, 7.0, 60, { throttle: 1 });
+    stepSeconds(e, 0.25, 60, { throttle: 1, steer: 0.4 });
+    const post = stepSeconds(e, 0.8, 60, { throttle: 1, steer: 0 });
+    const yawRate = Math.abs(e.getDebugSnapshot().yawRate);
+    checks.push({
+      name: '40. High-speed steering tap & recovery',
+      passed: pre.speedKmh > 240 && yawRate < 0.05 && post.speedKmh > 230,
+      detail: `pre=${pre.speedKmh.toFixed(1)}km/h, post=${post.speedKmh.toFixed(1)}km/h, yawRate=${yawRate.toFixed(4)}`,
     });
   }
 

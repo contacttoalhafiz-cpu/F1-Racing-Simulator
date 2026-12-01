@@ -74,9 +74,16 @@ export class VehiclePhysicsEngine {
   private wheels: Record<WheelId, WheelPhysicsState>;
   private lastInputs: DriverInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
   private accumulator = 0;
+  private physicsTick = 0;
+  private lastSubsteps = 0;
   private lastDownforceN = 0;
   private lastDragN = 0;
   private lastYawTorqueNm = 0;
+
+  private prevQuat = new THREE.Quaternion();
+  private currQuat = new THREE.Quaternion();
+  private interpQuat = new THREE.Quaternion();
+  private scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor(
     trackData: BuiltTrackData,
@@ -138,6 +145,8 @@ export class VehiclePhysicsEngine {
     this.rpm = this.params.idleRpm;
     this.shiftCooldown = 0;
     this.accumulator = 0;
+    this.physicsTick = 0;
+    this.lastSubsteps = 0;
     this.lastYawTorqueNm = 0;
     this.wheels = this.createInitialWheels();
   }
@@ -213,11 +222,13 @@ export class VehiclePhysicsEngine {
     while (this.accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS) {
       this.stepFixed(FIXED_DT, cleanInputs);
       this.accumulator -= FIXED_DT;
+      this.physicsTick += 1;
       substeps += 1;
     }
     if (substeps >= MAX_SUBSTEPS) {
       this.accumulator = 0;
     }
+    this.lastSubsteps = substeps;
 
     const alpha = this.accumulator / FIXED_DT;
     return this.buildTelemetry(alpha);
@@ -473,12 +484,12 @@ export class VehiclePhysicsEngine {
       wState.slipAngleRad = slipAngle;
 
       const loadSensitivity = Math.max(0.82, 1.1 - 0.000038 * normalLoadN);
-      const axleGripBalance = wCfg.isFront ? 1.0 : 1.04;
+      const axleGripBalance = wCfg.isFront ? 0.97 : 1.05;
       const muPeak = 1.88 * surf.frictionMultiplier * loadSensitivity * axleGripBalance;
       const maxGripN = normalLoadN * muPeak;
 
       const rawFx = maxGripN * Math.sin(1.42 * Math.atan(10.5 * slipRatio));
-      const rawFy = -maxGripN * lowSpeedFade * Math.sin(1.42 * Math.atan(12.5 * slipAngle));
+      const rawFy = -maxGripN * lowSpeedFade * Math.sin(1.4 * Math.atan(10.5 * slipAngle));
 
       const combinedMag = Math.hypot(rawFx, rawFy);
       const scale = combinedMag > maxGripN && combinedMag > 1e-6 ? maxGripN / combinedMag : 1;
@@ -513,8 +524,8 @@ export class VehiclePhysicsEngine {
       sumYawTorque += lx * fCarFwd + lz * fCarRight;
     }
 
-    // Minimal chassis/aero yaw damping (tyres provide natural cornering damping)
-    const yawDampingTorque = -this.yawRate * (25 + speedMs * 0.8);
+    // Moderate chassis/aero yaw damping (balanced between stability and agility)
+    const yawDampingTorque = -this.yawRate * (65 + speedMs * 2.2);
     const totalYawTorque = sumYawTorque + yawDampingTorque;
     this.lastYawTorqueNm = totalYawTorque;
 
@@ -572,11 +583,28 @@ export class VehiclePhysicsEngine {
     const speedMs = this.getSpeedMs();
     const surface: PhysicsSurfaceType = this.wheels.fl.surface;
 
+    const interpPitch = lerp(this.prevPitchRad, this.pitchRad);
+    const interpRoll = lerp(this.prevRollRad, this.rollRad);
+
+    this.scratchEuler.set(this.prevPitchRad, this.prevYaw, this.prevRollRad, 'YXZ');
+    this.prevQuat.setFromEuler(this.scratchEuler);
+    this.scratchEuler.set(this.pitchRad, this.yaw, this.rollRad, 'YXZ');
+    this.currQuat.setFromEuler(this.scratchEuler);
+    this.interpQuat.copy(this.prevQuat).slerp(this.currQuat, alpha);
+
     return {
       position: [
         lerp(this.prevPosX, this.posX),
         lerp(this.prevPosY, this.posY),
         lerp(this.prevPosZ, this.posZ),
+      ],
+      rawPosition: [this.posX, this.posY, this.posZ],
+      prevPosition: [this.prevPosX, this.prevPosY, this.prevPosZ],
+      quaternion: [
+        this.interpQuat.x,
+        this.interpQuat.y,
+        this.interpQuat.z,
+        this.interpQuat.w,
       ],
       yaw: lerp(this.prevYaw, this.yaw),
       speedMs,
@@ -586,8 +614,8 @@ export class VehiclePhysicsEngine {
       throttle: this.lastInputs.throttle,
       brake: this.lastInputs.brake,
       steer: this.lastInputs.steer,
-      pitchRad: lerp(this.prevPitchRad, this.pitchRad),
-      rollRad: lerp(this.prevRollRad, this.rollRad),
+      pitchRad: interpPitch,
+      rollRad: interpRoll,
       downforceN: this.lastDownforceN,
       dragN: this.lastDragN,
       lateralG: this.latAccel / GRAVITY,
@@ -596,6 +624,11 @@ export class VehiclePhysicsEngine {
       transmissionMode: this.transmissionMode,
       absEnabled: this.absEnabled,
       tcEnabled: this.tcEnabled,
+      physicsTick: this.physicsTick,
+      substepsThisFrame: this.lastSubsteps,
+      fixedDt: FIXED_DT,
+      accumulator: this.accumulator,
+      alpha,
       wheels: this.wheels,
     };
   }

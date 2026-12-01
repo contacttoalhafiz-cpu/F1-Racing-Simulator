@@ -62,6 +62,9 @@ export interface WheelPhysicsState {
 
 export interface VehicleTelemetryState {
   position: [number, number, number];
+  rawPosition: [number, number, number];
+  prevPosition: [number, number, number];
+  quaternion: [number, number, number, number];
   yaw: number;
   speedMs: number;
   speedKmh: number;
@@ -80,6 +83,11 @@ export interface VehicleTelemetryState {
   transmissionMode: TransmissionMode;
   absEnabled: boolean;
   tcEnabled: boolean;
+  physicsTick: number;
+  substepsThisFrame: number;
+  fixedDt: number;
+  accumulator: number;
+  alpha: number;
   wheels: Record<'fl' | 'fr' | 'rl' | 'rr', WheelPhysicsState>;
 }
 

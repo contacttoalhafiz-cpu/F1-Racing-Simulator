@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { GAME_CONFIG, type InspectionCameraMode } from '@/data/gameConfig';
-import type { CockpitDebugOverrides } from '@/game/vehicle/types';
+import type { CockpitDebugOverrides, VehicleRigRefs } from '@/game/vehicle/types';
 import { getLocalCockpitMount } from '@/game/vehicle/VehicleMounts';
-import { type LiveVehiclePose, liveVehiclePose, useSessionStore } from '@/store/useSessionStore';
+import {
+  type LiveVehiclePose,
+  liveSyncDiagnostics,
+  liveVehiclePose,
+  useSessionStore,
+} from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
-export const CHASE_BASE_DISTANCE_M = 4.8;
-export const CHASE_MAX_SPEED_OFFSET_M = 0.3;
-export const CHASE_HEIGHT_M = 1.88;
-export const CHASE_MAX_DYNAMIC_FOV_DEG = 2.0;
+export const CHASE_BASE_DISTANCE_M = 5.35;
+export const CHASE_MAX_SPEED_OFFSET_M = 0.2;
+export const CHASE_HEIGHT_M = 2.08;
+export const CHASE_MAX_DYNAMIC_FOV_DEG = 1.5;
 
 export interface ChaseCameraDebugTelemetry {
   configuredDistanceM: number;
@@ -36,6 +41,12 @@ export const liveCameraDebug: ChaseCameraDebugTelemetry = {
   cameraHeadingRad: 0,
 };
 
+export interface ChaseRuntimeState {
+  initialized: boolean;
+  yaw: number;
+  speedOffset: number;
+}
+
 function shortestAngleDiff(current: number, target: number): number {
   return Math.atan2(Math.sin(target - current), Math.cos(target - current));
 }
@@ -51,10 +62,6 @@ function getBaseFovForMode(
   return GAME_CONFIG.trackInspectionFov;
 }
 
-/**
- * Computes the rigid world-space cockpit camera position and target directly
- * from the vehicle's current interpolated chassis pose (zero positional/rotational lag).
- */
 export function computeCockpitWorldTransform(
   pose: Pick<LiveVehiclePose, 'position' | 'yaw' | 'pitchRad' | 'rollRad'>,
   overrides?: CockpitDebugOverrides | null,
@@ -71,10 +78,6 @@ export function computeCockpitWorldTransform(
   return { position, target, up };
 }
 
-/**
- * Computes chase camera position directly relative to the vehicle's current pose
- * (preventing world-space velocity lag at high speeds).
- */
 export function computeChaseCameraTransform(
   vehiclePosition: [number, number, number],
   smoothedHeadingYaw: number,
@@ -97,32 +100,124 @@ export function computeChaseCameraTransform(
   return { position, target, distanceM, speedOffsetM };
 }
 
+// Reusable scratch objects for zero-allocation per-frame camera updates
+const _quat = new THREE.Quaternion();
+const _invChassisMat = new THREE.Matrix4();
+const _localCamPos = new THREE.Vector3();
+const _expectedLocalPos = new THREE.Vector3();
+const _localCamQuat = new THREE.Quaternion();
+const _chassisQuat = new THREE.Quaternion();
+const _origin = new THREE.Vector3();
+const _target = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
 /**
- * Synchronizes the R3F PerspectiveCamera with per-mode vertical FOVs,
- * rigidly locked cockpit mount, relative-offset chase camera (zero world lag),
- * and track/car inspection cameras.
+ * Synchronous camera update called directly at the end of the single physics/render
+ * coordinator frame AFTER chassisRoot.updateMatrixWorld(true).
  */
-export function CameraRig() {
+export function updateDrivenCamera(
+  camera: THREE.Camera,
+  rig: VehicleRigRefs | null,
+  pose: LiveVehiclePose,
+  mode: InspectionCameraMode,
+  delta: number,
+  chaseState: ChaseRuntimeState,
+  cockpitFov: number,
+  chaseFov: number,
+  chaseFixedDistance: boolean,
+): void {
+  if (mode === 'cockpit') {
+    if (rig?.driverEyeMount && rig.chassisRoot) {
+      // Read exact world transform from the Object3D attached to rendered chassis
+      rig.driverEyeMount.getWorldPosition(camera.position);
+      rig.driverEyeMount.getWorldQuaternion(camera.quaternion);
+      camera.updateMatrixWorld(true);
+
+      // Measure actual rendered local error relative to chassisRoot
+      _invChassisMat.copy(rig.chassisRoot.matrixWorld).invert();
+      _localCamPos.copy(camera.position).applyMatrix4(_invChassisMat);
+      _expectedLocalPos.copy(rig.driverEyeMount.position);
+      liveSyncDiagnostics.cockpitLocalPosErrMm =
+        _localCamPos.distanceTo(_expectedLocalPos) * 1000;
+
+      rig.chassisRoot.getWorldQuaternion(_chassisQuat);
+      _localCamQuat.copy(_chassisQuat).invert().multiply(camera.quaternion);
+      const angleRad = _localCamQuat.angleTo(rig.driverEyeMount.quaternion);
+      liveSyncDiagnostics.cockpitLocalRotErrDeg = THREE.MathUtils.radToDeg(angleRad);
+    }
+    if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - cockpitFov) > 0.01) {
+      camera.fov = cockpitFov;
+      camera.updateProjectionMatrix();
+    }
+    return;
+  }
+
+  if (mode === 'chase') {
+    const clampedDt = Math.min(0.05, Math.max(0, delta));
+    const speedFrac = Math.min(1, pose.speedMs / 85);
+    const targetSpeedOffset = chaseFixedDistance ? 0 : speedFrac * CHASE_MAX_SPEED_OFFSET_M;
+
+    if (!chaseState.initialized) {
+      chaseState.yaw = pose.yaw;
+      chaseState.speedOffset = targetSpeedOffset;
+      chaseState.initialized = true;
+    } else {
+      const yawDiff = shortestAngleDiff(chaseState.yaw, pose.yaw);
+      chaseState.yaw += yawDiff * (1 - Math.exp(-5.5 * clampedDt));
+      chaseState.speedOffset +=
+        (targetSpeedOffset - chaseState.speedOffset) * (1 - Math.exp(-8.0 * clampedDt));
+    }
+
+    const chaseDist = CHASE_BASE_DISTANCE_M + chaseState.speedOffset;
+    _quat.setFromAxisAngle(_up, chaseState.yaw);
+    _origin.set(pose.position[0], pose.position[1], pose.position[2]);
+
+    camera.position.set(0, CHASE_HEIGHT_M, chaseDist).applyQuaternion(_quat).add(_origin);
+    _target.set(0, 0.72, -6.5).applyQuaternion(_quat).add(_origin);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(_target);
+
+    let activeFov = chaseFov;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      activeFov = chaseFov + (chaseFixedDistance ? 0 : speedFrac * CHASE_MAX_DYNAMIC_FOV_DEG);
+      if (Math.abs(camera.fov - activeFov) > 0.02) {
+        camera.fov = activeFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+
+    const horizDist = Math.hypot(
+      camera.position.x - pose.position[0],
+      camera.position.z - pose.position[2],
+    );
+    liveCameraDebug.configuredDistanceM = chaseDist;
+    liveCameraDebug.actualHorizontalDistanceM = horizDist;
+    liveCameraDebug.actual3dDistanceM = camera.position.distanceTo(_origin);
+    liveCameraDebug.cameraHeightM = camera.position.y - pose.position[1];
+    liveCameraDebug.currentVerticalFovDeg = activeFov;
+    liveCameraDebug.speedOffsetM = chaseState.speedOffset;
+    liveCameraDebug.vehicleSpeedKmh = pose.speedMs * 3.6;
+    liveCameraDebug.cameraHeadingRad = chaseState.yaw;
+    liveSyncDiagnostics.actualChaseDist = horizDist;
+  }
+}
+
+/**
+ * Manages camera mode transitions, per-mode FOV initialization,
+ * and OrbitControls exclusively in Car Inspection mode.
+ */
+export const CameraRig = memo(function CameraRig() {
   const { camera } = useThree();
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
   const chaseFov = useSettingsStore((state) => state.chaseFov);
-  const chaseFixedDistance = useSettingsStore((state) => state.chaseFixedDistance);
   const cameraPreset = useSettingsStore((state) => state.cameraPreset);
   const inspectionCamera = useSessionStore((state) => state.inspectionCamera);
   const setInspectionCamera = useSessionStore((state) => state.setInspectionCamera);
-  const cockpitDebugOverrides = useSessionStore((state) => state.cockpitDebugOverrides);
 
   const orbitRef = useRef<OrbitControlsImpl>(null);
-  const chaseYawRef = useRef(0);
-  const chaseOffsetSmoothedRef = useRef(0);
-  const chaseInitializedRef = useRef(false);
-
   const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
-  const scratchEuler = useMemo(() => new THREE.Euler(0, 0, 0, 'YXZ'), []);
   const scratchOrigin = useMemo(() => new THREE.Vector3(), []);
-  const scratchPos = useMemo(() => new THREE.Vector3(), []);
   const scratchTarget = useMemo(() => new THREE.Vector3(), []);
-  const scratchUp = useMemo(() => new THREE.Vector3(), []);
   const upAxis = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   useEffect(() => {
@@ -145,8 +240,6 @@ export function CameraRig() {
       camera.position.set(...mount.position);
       camera.up.set(0, 1, 0);
       camera.lookAt(scratchTarget.set(...mount.target));
-    } else {
-      chaseInitializedRef.current = false;
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
@@ -173,74 +266,9 @@ export function CameraRig() {
     upAxis,
   ]);
 
-  useFrame((_, delta) => {
-    const [px, py, pz] = liveVehiclePose.position;
-    scratchOrigin.set(px, py, pz);
-
-    if (inspectionCamera === 'cockpit') {
-      // Rigidly locked to interpolated chassis mount: zero surge, bobbing, vibration, or FOV shift
-      const local = getLocalCockpitMount(cockpitDebugOverrides);
-
-      scratchEuler.set(liveVehiclePose.pitchRad, liveVehiclePose.yaw, liveVehiclePose.rollRad, 'YXZ');
-      scratchQuat.setFromEuler(scratchEuler);
-
-      scratchPos.copy(local.position).applyQuaternion(scratchQuat).add(scratchOrigin);
-      scratchTarget.copy(local.target).applyQuaternion(scratchQuat).add(scratchOrigin);
-      scratchUp.set(0, 1, 0).applyQuaternion(scratchQuat).normalize();
-
-      camera.position.copy(scratchPos);
-      camera.up.copy(scratchUp);
-      camera.lookAt(scratchTarget);
-    } else if (inspectionCamera === 'chase') {
-      const clampedDt = Math.min(0.05, delta);
-      const speedFrac = Math.min(1, liveVehiclePose.speedMs / 85);
-      const targetSpeedOffset = chaseFixedDistance ? 0 : speedFrac * CHASE_MAX_SPEED_OFFSET_M;
-
-      if (!chaseInitializedRef.current) {
-        chaseYawRef.current = liveVehiclePose.yaw;
-        chaseOffsetSmoothedRef.current = targetSpeedOffset;
-        chaseInitializedRef.current = true;
-      } else {
-        const yawDiff = shortestAngleDiff(chaseYawRef.current, liveVehiclePose.yaw);
-        const yawAlpha = 1 - Math.exp(-5.0 * clampedDt);
-        chaseYawRef.current += yawDiff * yawAlpha;
-
-        const offsetAlpha = 1 - Math.exp(-6.0 * clampedDt);
-        chaseOffsetSmoothedRef.current +=
-          (targetSpeedOffset - chaseOffsetSmoothedRef.current) * offsetAlpha;
-      }
-
-      const chaseDist = CHASE_BASE_DISTANCE_M + chaseOffsetSmoothedRef.current;
-      scratchQuat.setFromAxisAngle(upAxis, chaseYawRef.current);
-
-      // Computed directly relative to vehicleOrigin (zero world-space velocity lag)
-      scratchPos.set(0, CHASE_HEIGHT_M, chaseDist).applyQuaternion(scratchQuat).add(scratchOrigin);
-      scratchTarget.set(0, 0.72, -6.5).applyQuaternion(scratchQuat).add(scratchOrigin);
-
-      camera.position.copy(scratchPos);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(scratchTarget);
-
-      let activeFov = chaseFov;
-      if (camera instanceof THREE.PerspectiveCamera) {
-        activeFov = chaseFov + (chaseFixedDistance ? 0 : speedFrac * CHASE_MAX_DYNAMIC_FOV_DEG);
-        if (Math.abs(camera.fov - activeFov) > 0.02) {
-          camera.fov = activeFov;
-          camera.updateProjectionMatrix();
-        }
-      }
-
-      const horizDist = Math.hypot(camera.position.x - px, camera.position.z - pz);
-      const dist3d = camera.position.distanceTo(scratchOrigin);
-      liveCameraDebug.configuredDistanceM = chaseDist;
-      liveCameraDebug.actualHorizontalDistanceM = horizDist;
-      liveCameraDebug.actual3dDistanceM = dist3d;
-      liveCameraDebug.cameraHeightM = camera.position.y - py;
-      liveCameraDebug.currentVerticalFovDeg = activeFov;
-      liveCameraDebug.speedOffsetM = chaseOffsetSmoothedRef.current;
-      liveCameraDebug.vehicleSpeedKmh = liveVehiclePose.speedMs * 3.6;
-      liveCameraDebug.cameraHeadingRad = chaseYawRef.current;
-    } else if (inspectionCamera === 'car-inspection' && orbitRef.current) {
+  useFrame(() => {
+    if (inspectionCamera === 'car-inspection' && orbitRef.current) {
+      const [px, py, pz] = liveVehiclePose.position;
       orbitRef.current.target.set(px, py + 0.48, pz);
       orbitRef.current.update();
     }
@@ -259,4 +287,4 @@ export function CameraRig() {
   }
 
   return null;
-}
+});

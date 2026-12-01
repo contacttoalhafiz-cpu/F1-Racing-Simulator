@@ -7,7 +7,7 @@ import type { VehiclePhysicsParams } from './types';
  */
 export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
   massKg: 798,
-  yawInertiaKgM2: 1120,
+  yawInertiaKgM2: 1210,
   cgHeightMeters: VEHICLE_CONFIG.mounts.centreOfMassOffset[1],
   frontWeightBias: 0.47,
   wheelbaseMeters: VEHICLE_CONFIG.dimensions.wheelbaseMeters,
@@ -55,10 +55,13 @@ export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
 const STEER_LIMIT_CURVE: Array<[number, number]> = [
   [0, 28.0],
   [40, 21.0],
-  [80, 14.5],
-  [140, 9.5],
-  [220, 6.2],
-  [320, 4.2],
+  [80, 13.5],
+  [120, 9.0],
+  [160, 6.5],
+  [200, 4.8],
+  [250, 3.5],
+  [300, 2.7],
+  [320, 2.5],
 ];
 
 export function getMaxSteerAngleRad(speedKmh: number): number {

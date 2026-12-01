@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useEffect, useRef } from 'react';
+import { Component, memo, type ReactNode, useEffect, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { GAME_CONFIG, QUALITY_PRESETS } from '@/data/gameConfig';
 import { useSessionStore } from '@/store/useSessionStore';
@@ -50,7 +50,7 @@ export interface GameCanvasProps {
  * Reusable React Three Fiber canvas wrapper with responsive resizing,
  * configurable DPR/quality, WebGL context loss handling, and clean unmount.
  */
-export function GameCanvas({ children }: GameCanvasProps) {
+export const GameCanvas = memo(function GameCanvas({ children }: GameCanvasProps) {
   const graphicsQuality = useSettingsStore((state) => state.graphicsQuality);
   const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
@@ -118,4 +118,4 @@ export function GameCanvas({ children }: GameCanvasProps) {
       </CanvasErrorBoundary>
     </div>
   );
-}
+});

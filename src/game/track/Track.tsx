@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { InspectionCameraMode } from '@/data/gameConfig';
+import {
+  type ChaseRuntimeState,
+  updateDrivenCamera,
+} from '@/game/engine/CameraRig';
 import { InputManager } from '@/game/physics/InputManager';
 import { VehiclePhysicsEngine } from '@/game/physics/VehiclePhysicsEngine';
 import { FormulaCar } from '@/game/vehicle/FormulaCar';
 import type { VehicleRigRefs } from '@/game/vehicle/types';
-import { liveVehiclePose, useSessionStore } from '@/store/useSessionStore';
+import {
+  liveSyncDiagnostics,
+  liveVehiclePose,
+  useSessionStore,
+} from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { PitLane } from './PitLane';
 import { TrackBarriers } from './TrackBarriers';
@@ -26,10 +34,13 @@ const CAMERA_CYCLE_ORDER: InspectionCameraMode[] = [
 ];
 
 /**
- * Complete 3D Grand Prix circuit assembly with fixed-timestep vehicle physics,
- * keyboard/gamepad input handling, and live AV-01 visual integration.
+ * Complete 3D Grand Prix circuit assembly & single authoritative simulation-to-render
+ * coordinator. Executes in strict order every frame:
+ *   1. Read input -> 2. Fixed-timestep physics -> 3. Authoritative render pose ->
+ *   4. Apply vehicle transforms -> 5. updateMatrixWorld -> 6. Update camera ->
+ *   7. Auxiliary displays & diagnostics -> 8. Throttled HUD telemetry.
  */
-export function Track() {
+export const Track = memo(function Track() {
   const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
   const carRef = useRef<VehicleRigRefs>(null);
 
@@ -47,8 +58,13 @@ export function Track() {
   const physics = useMemo(() => new VehiclePhysicsEngine(trackData), [trackData]);
   const inputManager = useMemo(() => new InputManager(), []);
   const hudTimerRef = useRef(0);
+  const renderFrameRef = useRef(0);
+  const chaseStateRef = useRef<ChaseRuntimeState>({
+    initialized: false,
+    yaw: trackData.carSpawn.rotationY,
+    speedOffset: 0,
+  });
 
-  // Sync settings to physics & input manager
   useEffect(() => {
     physics.setTransmissionMode(transmissionMode);
   }, [physics, transmissionMode]);
@@ -61,15 +77,14 @@ export function Track() {
     inputManager.setSteeringSensitivity(steeringSensitivity);
   }, [inputManager, steeringSensitivity]);
 
-  // Handle reset button / signal
   useEffect(() => {
     if (resetSignal > 0) {
       physics.resetToGrid();
       inputManager.reset();
+      chaseStateRef.current.initialized = false;
     }
   }, [physics, inputManager, resetSignal]);
 
-  // Attach keyboard/gamepad listeners
   useEffect(() => {
     inputManager.setCallbacks({
       onUpshift: () => physics.upshift(),
@@ -77,11 +92,13 @@ export function Track() {
       onReset: () => {
         physics.resetToGrid();
         inputManager.reset();
+        chaseStateRef.current.initialized = false;
       },
       onCameraCycle: () => {
         const current = useSessionStore.getState().inspectionCamera;
         const idx = CAMERA_CYCLE_ORDER.indexOf(current);
         const next = CAMERA_CYCLE_ORDER[(idx + 1) % CAMERA_CYCLE_ORDER.length];
+        chaseStateRef.current.initialized = false;
         setInspectionCamera(next);
       },
       onPauseToggle: () => {
@@ -91,7 +108,6 @@ export function Track() {
     return inputManager.attach();
   }, [inputManager, physics, setInspectionCamera, setIsPaused]);
 
-  // Initialize shared pose on mount
   useEffect(() => {
     const { position, rotationY } = trackData.carSpawn;
     liveVehiclePose.position = [...position];
@@ -103,16 +119,30 @@ export function Track() {
     liveVehiclePose.lateralG = 0;
   }, [trackData]);
 
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     if (isPaused) return;
 
-    const inputs = inputManager.sample(delta);
+    renderFrameRef.current += 1;
+    const sessionState = useSessionStore.getState();
+    const settingsState = useSettingsStore.getState();
+
+    // 1. Read input
+    const inputs = inputManager.sample(delta, physics.getSpeedMs() * 3.6);
+
+    // 2. Advance fixed-timestep physics
     const state = physics.stepFrame(delta, inputs);
 
-    // Update shared pose for CameraRig (zero React re-renders)
-    liveVehiclePose.position[0] = state.position[0];
-    liveVehiclePose.position[1] = state.position[1];
-    liveVehiclePose.position[2] = state.position[2];
+    // 3. Calculate single authoritative render pose (interpolated vs raw diagnostic mode)
+    const useRaw = sessionState.syncRenderMode === 'raw';
+    const renderPos = useRaw ? state.rawPosition : state.position;
+
+    liveVehiclePose.position[0] = renderPos[0];
+    liveVehiclePose.position[1] = renderPos[1];
+    liveVehiclePose.position[2] = renderPos[2];
+    liveVehiclePose.quaternion[0] = state.quaternion[0];
+    liveVehiclePose.quaternion[1] = state.quaternion[1];
+    liveVehiclePose.quaternion[2] = state.quaternion[2];
+    liveVehiclePose.quaternion[3] = state.quaternion[3];
     liveVehiclePose.yaw = state.yaw;
     liveVehiclePose.pitchRad = state.pitchRad;
     liveVehiclePose.rollRad = state.rollRad;
@@ -120,12 +150,22 @@ export function Track() {
     liveVehiclePose.longitudinalG = state.longitudinalG;
     liveVehiclePose.lateralG = state.lateralG;
 
-    // Apply transforms directly to AV-01 Three.js rig refs
+    // 4. Apply visual vehicle transforms & 5. Update world matrices
     const rig = carRef.current;
     if (rig) {
       if (rig.chassisRoot) {
-        rig.chassisRoot.position.set(state.position[0], state.position[1], state.position[2]);
-        rig.chassisRoot.rotation.set(state.pitchRad, state.yaw, state.rollRad, 'YXZ');
+        rig.chassisRoot.position.set(renderPos[0], renderPos[1], renderPos[2]);
+        if (useRaw) {
+          rig.chassisRoot.rotation.set(state.pitchRad, state.yaw, state.rollRad, 'YXZ');
+        } else {
+          rig.chassisRoot.quaternion.set(
+            state.quaternion[0],
+            state.quaternion[1],
+            state.quaternion[2],
+            state.quaternion[3],
+          );
+        }
+        rig.chassisRoot.updateMatrixWorld(true);
       }
       if (rig.frontLeftSteer) {
         rig.frontLeftSteer.rotation.y = state.wheels.fl.steerRad;
@@ -149,7 +189,46 @@ export function Track() {
       }
     }
 
-    // Throttle React HUD telemetry updates to ~20 Hz
+    // 6. Synchronously update camera from authoritative chassis / pose
+    updateDrivenCamera(
+      camera,
+      rig,
+      liveVehiclePose,
+      sessionState.inspectionCamera,
+      delta,
+      chaseStateRef.current,
+      settingsState.cockpitFov,
+      settingsState.chaseFov,
+      settingsState.chaseFixedDistance,
+    );
+
+    // 7. Update runtime synchronization diagnostics
+    liveSyncDiagnostics.renderFrame = renderFrameRef.current;
+    liveSyncDiagnostics.physicsTick = state.physicsTick;
+    liveSyncDiagnostics.substepsThisFrame = state.substepsThisFrame;
+    liveSyncDiagnostics.fixedDt = state.fixedDt;
+    liveSyncDiagnostics.renderDelta = delta;
+    liveSyncDiagnostics.accumulator = state.accumulator;
+    liveSyncDiagnostics.alpha = state.alpha;
+    liveSyncDiagnostics.prevPhysicsPos = state.prevPosition;
+    liveSyncDiagnostics.currPhysicsPos = state.rawPosition;
+    liveSyncDiagnostics.interpRenderPos = state.position;
+    if (rig?.chassisRoot) {
+      liveSyncDiagnostics.actualChassisPos = [
+        rig.chassisRoot.position.x,
+        rig.chassisRoot.position.y,
+        rig.chassisRoot.position.z,
+      ];
+    }
+    liveSyncDiagnostics.cameraWorldPos = [
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+    ];
+    liveSyncDiagnostics.speedKmh = state.speedKmh;
+    liveSyncDiagnostics.frameTimeMs = delta * 1000;
+
+    // 8. Throttled HUD telemetry updates (~20 Hz, isolated from GameCanvas)
     hudTimerRef.current += delta;
     if (hudTimerRef.current >= 0.05) {
       hudTimerRef.current = 0;
@@ -166,9 +245,9 @@ export function Track() {
       <PitLane trackData={trackData} />
       <FormulaCar
         ref={carRef}
-        position={trackData.carSpawn.position}
-        rotationY={trackData.carSpawn.rotationY}
+        initialPosition={trackData.carSpawn.position}
+        initialRotationY={trackData.carSpawn.rotationY}
       />
     </group>
   );
-}
+});

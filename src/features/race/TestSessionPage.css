@@ -103,7 +103,8 @@
 }
 
 .test-session__debug-drawer,
-.test-session__physics-drawer {
+.test-session__physics-drawer,
+.test-session__sync-drawer {
   position: absolute;
   top: 66px;
   right: 16px;
@@ -124,6 +125,22 @@
   left: 16px;
   right: auto;
   width: 380px;
+}
+
+.test-session__sync-drawer {
+  left: 16px;
+  top: 290px;
+  right: auto;
+  width: 340px;
+}
+
+.test-session__sync-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--text-secondary);
 }
 
 .test-session__debug-header {

@@ -58,6 +58,7 @@ export interface VehicleSpec {
  */
 export interface VehicleRigRefs {
   chassisRoot: THREE.Group | null;
+  driverEyeMount: THREE.Object3D | null;
   frontLeftSteer: THREE.Group | null;
   frontRightSteer: THREE.Group | null;
   wheelSpin: Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group | null>;
