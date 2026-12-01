@@ -22,6 +22,8 @@ import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
 import { useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useAudioStore } from '@/store/useAudioStore';
+import { audioManager } from '@/game/audio/AudioManager';
 import { CircuitMinimap } from './CircuitMinimap';
 import {
   DrivingTelemetryCluster,
@@ -76,6 +78,52 @@ export function TestSessionPage() {
   const [fps, setFps] = useState<number>(0);
   const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
   const trackLengthKm = (trackData.totalLength / 1000).toFixed(2);
+  const audioSettings = useAudioStore();
+
+  useEffect(() => {
+    audioManager.applySettings({
+      masterVolume: audioSettings.masterVolume,
+      engineVolume: audioSettings.engineVolume,
+      transmissionVolume: audioSettings.transmissionVolume,
+      tyresVolume: audioSettings.tyresVolume,
+      windVolume: audioSettings.windVolume,
+      environmentVolume: audioSettings.environmentVolume,
+      effectsVolume: audioSettings.effectsVolume,
+      uiVolume: audioSettings.uiVolume,
+      spatialAudioEnabled: audioSettings.spatialAudioEnabled,
+      muted: audioSettings.muted,
+    });
+  }, [
+    audioSettings.masterVolume,
+    audioSettings.engineVolume,
+    audioSettings.transmissionVolume,
+    audioSettings.tyresVolume,
+    audioSettings.windVolume,
+    audioSettings.environmentVolume,
+    audioSettings.effectsVolume,
+    audioSettings.uiVolume,
+    audioSettings.spatialAudioEnabled,
+    audioSettings.muted,
+  ]);
+
+  useEffect(() => {
+    audioManager.setPaused(isPaused);
+  }, [isPaused]);
+
+  useEffect(() => {
+    // Attempt start immediately; if browser autoplay blocks, resume on first user gesture
+    audioManager.startSession();
+    const unlock = () => {
+      audioManager.startSession();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      audioManager.stopSession();
+    };
+  }, []);
 
   useEffect(() => {
     if (!showFps && !physicsDebugEnabled && !syncDebugEnabled) return;

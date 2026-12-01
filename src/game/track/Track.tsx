@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type { InspectionCameraMode } from '@/data/gameConfig';
 import {
@@ -15,6 +16,7 @@ import {
   useSessionStore,
 } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { audioManager } from '@/game/audio/AudioManager';
 import { PitLane } from './PitLane';
 import { RacingLine3D } from './RacingLine3D';
 import { TrackBarriers } from './TrackBarriers';
@@ -66,6 +68,8 @@ export const Track = memo(function Track() {
   const inputManager = useMemo(() => new InputManager(), []);
   const hudTimerRef = useRef(0);
   const renderFrameRef = useRef(0);
+  const camForwardRef = useRef(new THREE.Vector3());
+  const camUpRef = useRef(new THREE.Vector3());
   const chaseStateRef = useRef<ChaseRuntimeState>({
     initialized: false,
     yaw: trackData.carSpawn.rotationY,
@@ -244,6 +248,18 @@ export const Track = memo(function Track() {
       settingsState.cockpitFov,
       settingsState.chaseFov,
       settingsState.chaseFixedDistance,
+    );
+
+    // 6b. Update telemetry-driven racing audio without allocating per-frame objects
+    camera.getWorldDirection(camForwardRef.current);
+    camUpRef.current.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    audioManager.updateFromTelemetry(
+      state,
+      sessionState.inspectionCamera,
+      camera.position,
+      camForwardRef.current,
+      camUpRef.current,
+      delta,
     );
 
     // 7. Update runtime synchronization diagnostics

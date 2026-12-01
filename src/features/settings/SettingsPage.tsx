@@ -15,6 +15,8 @@ import {
   type RacingLineMode,
   useSettingsStore,
 } from '@/store/useSettingsStore';
+import { useAudioStore } from '@/store/useAudioStore';
+import { audioManager } from '@/game/audio/AudioManager';
 import type { AssistLevel } from '@/game/assist/DrivingAssistConfig';
 import './SettingsPage.css';
 
@@ -127,6 +129,23 @@ export function SettingsPage() {
     resetHudDefaults,
     resetDefaults,
   } = useSettingsStore();
+
+  const audio = useAudioStore();
+
+  const applyAudioNow = (patch: Partial<typeof audio>) => {
+    audioManager.applySettings({
+      masterVolume: patch.masterVolume ?? audio.masterVolume,
+      engineVolume: patch.engineVolume ?? audio.engineVolume,
+      transmissionVolume: patch.transmissionVolume ?? audio.transmissionVolume,
+      tyresVolume: patch.tyresVolume ?? audio.tyresVolume,
+      windVolume: patch.windVolume ?? audio.windVolume,
+      environmentVolume: patch.environmentVolume ?? audio.environmentVolume,
+      effectsVolume: patch.effectsVolume ?? audio.effectsVolume,
+      uiVolume: patch.uiVolume ?? audio.uiVolume,
+      spatialAudioEnabled: patch.spatialAudioEnabled ?? audio.spatialAudioEnabled,
+      muted: patch.muted ?? audio.muted,
+    });
+  };
 
   return (
     <main className="settings-page">
@@ -806,6 +825,108 @@ export function SettingsPage() {
                 onClick={resetAssistDefaults}
               >
                 Reset Driving Assists
+              </Button>
+            </div>
+          </Panel>
+
+          <Panel
+            title="Audio"
+            subtitle="Configure Formula 1 power unit, transmission, tyre, wind and spatial buses"
+          >
+            <div className="settings-list">
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Mute All Audio</div>
+                  <div className="settings-row__hint">Silence all racing and UI sound output</div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={audio.muted}
+                    onChange={(e) => {
+                      audio.setMuted(e.target.checked);
+                      applyAudioNow({ muted: e.target.checked });
+                    }}
+                  />
+                  <span>{audio.muted ? 'Muted' : 'Active'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Spatial 3D Audio</div>
+                  <div className="settings-row__hint">
+                    Enable HRTF 3D positioning for vehicle and external cameras
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={audio.spatialAudioEnabled}
+                    onChange={(e) => {
+                      audio.setSpatialAudioEnabled(e.target.checked);
+                      applyAudioNow({ spatialAudioEnabled: e.target.checked });
+                    }}
+                  />
+                  <span>{audio.spatialAudioEnabled ? 'Enabled' : 'Stereo'}</span>
+                </label>
+              </div>
+
+              {(
+                [
+                  ['Master Volume', audio.masterVolume, audio.setMasterVolume, 'masterVolume'],
+                  ['Engine Volume', audio.engineVolume, audio.setEngineVolume, 'engineVolume'],
+                  [
+                    'Transmission Volume',
+                    audio.transmissionVolume,
+                    audio.setTransmissionVolume,
+                    'transmissionVolume',
+                  ],
+                  ['Tyre Volume', audio.tyresVolume, audio.setTyresVolume, 'tyresVolume'],
+                  ['Wind Volume', audio.windVolume, audio.setWindVolume, 'windVolume'],
+                  [
+                    'Environment Volume',
+                    audio.environmentVolume,
+                    audio.setEnvironmentVolume,
+                    'environmentVolume',
+                  ],
+                  ['Effects Volume', audio.effectsVolume, audio.setEffectsVolume, 'effectsVolume'],
+                  ['UI Volume', audio.uiVolume, audio.setUiVolume, 'uiVolume'],
+                ] as const
+              ).map(([label, val, setter, key]) => (
+                <div key={key} className="settings-row">
+                  <div>
+                    <div className="settings-row__label">
+                      {label} ({Math.round(val * 100)}%)
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    className="settings-slider"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={val}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setter(next);
+                      applyAudioNow({ [key]: next });
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="settings-page__footer">
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={16} />}
+                onClick={() => {
+                  audio.resetAudioDefaults();
+                  audioManager.playUiClick();
+                }}
+              >
+                Reset Audio Defaults
               </Button>
             </div>
           </Panel>

@@ -21,6 +21,15 @@ import {
 import { getLocalCockpitMount } from '@/game/vehicle/VehicleMounts';
 import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
 import { ASSIST_PRESET_MAP } from '@/game/assist/DrivingAssistConfig';
+import {
+  DEFAULT_AUDIO_SETTINGS,
+  resolveCameraAudioProfile,
+} from '@/game/audio/AudioConfig';
+import { audioManager } from '@/game/audio/AudioManager';
+import {
+  computeDistanceAttenuation,
+  computeDopplerPitchRatio,
+} from '@/game/audio/SpatialAudio';
 import { InputManager } from './InputManager';
 import { TrackCollision } from './TrackCollision';
 import type { DriverInputs } from './types';
@@ -1222,6 +1231,67 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
       name: '63. Manual braking with active steering assist (Off..Full)',
       passed: allStable,
       detail: `peakYaw=[${summary.join(', ')}]rad/s`,
+    });
+  }
+
+  // 64. Camera audio profiles differ appropriately (cockpit vs chase vs external)
+  {
+    const cockpit = resolveCameraAudioProfile('cockpit');
+    const chase = resolveCameraAudioProfile('chase');
+    const external = resolveCameraAudioProfile('overview');
+    checks.push({
+      name: '64. Camera-dependent audio mixing profiles (cockpit/chase/external)',
+      passed:
+        cockpit.engineLowpassHz < chase.engineLowpassHz &&
+        cockpit.transmissionGain > chase.transmissionGain &&
+        chase.exhaustGain > cockpit.exhaustGain &&
+        external.windGain < chase.windGain,
+      detail: `cockpitLP=${cockpit.engineLowpassHz}Hz/trans=${cockpit.transmissionGain}, chaseLP=${chase.engineLowpassHz}Hz/exh=${chase.exhaustGain}`,
+    });
+  }
+
+  // 65. Spatial 3D audio Doppler & distance attenuation math
+  {
+    const approaching = computeDopplerPitchRatio(
+      { x: 0, y: 0, z: -50 },
+      { x: 0, y: 0, z: 60 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+    );
+    const receding = computeDopplerPitchRatio(
+      { x: 0, y: 0, z: 50 },
+      { x: 0, y: 0, z: 60 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+    );
+    const nearAtten = computeDistanceAttenuation(5);
+    const farAtten = computeDistanceAttenuation(180);
+    checks.push({
+      name: '65. Spatial audio Doppler pitch shift & distance attenuation',
+      passed:
+        approaching > 1.1 &&
+        receding < 0.9 &&
+        nearAtten === 1.0 &&
+        farAtten < 0.15,
+      detail: `approach=${approaching.toFixed(3)}, recede=${receding.toFixed(3)}, atten(5m)=${nearAtten.toFixed(2)}, atten(180m)=${farAtten.toFixed(3)}`,
+    });
+  }
+
+  // 66. Audio settings defaults & lifecycle teardown safety
+  {
+    audioManager.startSession();
+    audioManager.setPaused(true);
+    audioManager.stopSession();
+    const snap = audioManager.getLifecycleSnapshot();
+    checks.push({
+      name: '66. Audio settings defaults & safe session lifecycle teardown',
+      passed:
+        !snap.sessionActive &&
+        !snap.paused &&
+        snap.contextCount <= 1 &&
+        DEFAULT_AUDIO_SETTINGS.masterVolume > 0 &&
+        !DEFAULT_AUDIO_SETTINGS.muted,
+      detail: `sessionActive=${snap.sessionActive}, ctxCount=${snap.contextCount}, master=${DEFAULT_AUDIO_SETTINGS.masterVolume}`,
     });
   }
 
