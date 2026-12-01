@@ -9,13 +9,19 @@ import {
   type GraphicsQuality,
   QUALITY_PRESETS,
 } from '@/data/gameConfig';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { type RacingLineMode, useSettingsStore } from '@/store/useSettingsStore';
 import './SettingsPage.css';
 
 const QUALITY_OPTIONS: GraphicsQuality[] = ['low', 'medium', 'high'];
 const CAMERA_OPTIONS: Array<{ value: CameraPreset; label: string }> = [
   { value: 'overview', label: 'Test Bay Overview' },
   { value: 'cockpit', label: 'Cockpit Mount' },
+];
+
+const RACING_LINE_OPTIONS: Array<{ value: RacingLineMode; label: string }> = [
+  { value: 'full', label: 'Full' },
+  { value: 'corners', label: 'Corners Only' },
+  { value: 'off', label: 'Off' },
 ];
 
 /**
@@ -33,6 +39,15 @@ export function SettingsPage() {
     cockpitHeadMovement,
     hudVisible,
     hudScale,
+    hudOpacity,
+    speedometerVisible,
+    timingPanelVisible,
+    minimapVisible,
+    minimapSize,
+    minimapOpacity,
+    racingLineMode,
+    racingLineOpacity,
+    developerMode,
     showGrid,
     cameraPreset,
     setGraphicsQuality,
@@ -43,8 +58,18 @@ export function SettingsPage() {
     setCockpitHeadMovement,
     setHudVisible,
     setHudScale,
+    setHudOpacity,
+    setSpeedometerVisible,
+    setTimingPanelVisible,
+    setMinimapVisible,
+    setMinimapSize,
+    setMinimapOpacity,
+    setRacingLineMode,
+    setRacingLineOpacity,
+    setDeveloperMode,
     setShowGrid,
     setCameraPreset,
+    resetHudDefaults,
     resetDefaults,
   } = useSettingsStore();
 
@@ -273,7 +298,182 @@ export function SettingsPage() {
                 icon={<RotateCcw size={16} />}
                 onClick={resetDefaults}
               >
-                Reset to Defaults
+                Reset All Defaults
+              </Button>
+            </div>
+          </Panel>
+
+          <Panel
+            title="HUD & Driving Assists"
+            subtitle="Customize racing telemetry, live circuit minimap, and dynamic 3D racing line"
+          >
+            <div className="settings-list">
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Master HUD Visibility</div>
+                  <div className="settings-row__hint">Show or hide all racing HUD panels</div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={hudVisible}
+                    onChange={(e) => setHudVisible(e.target.checked)}
+                  />
+                  <span>{hudVisible ? 'Visible' : 'Hidden'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">HUD Scale ({Math.round(hudScale * 100)}%)</div>
+                  <div className="settings-row__hint">Scale telemetry, timing, and session panels</div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={0.75}
+                  max={1.25}
+                  step={0.05}
+                  value={hudScale}
+                  onChange={(e) => setHudScale(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">HUD Opacity ({Math.round(hudOpacity * 100)}%)</div>
+                  <div className="settings-row__hint">Adjust panel transparency</div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={0.4}
+                  max={1.0}
+                  step={0.05}
+                  value={hudOpacity}
+                  onChange={(e) => setHudOpacity(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Speedometer &amp; Timing Panels</div>
+                  <div className="settings-row__hint">Toggle bottom-right cluster and top-right timing</div>
+                </div>
+                <div className="settings-segmented">
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${speedometerVisible ? 'is-active' : ''}`}
+                    onClick={() => setSpeedometerVisible(!speedometerVisible)}
+                  >
+                    Speed {speedometerVisible ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${timingPanelVisible ? 'is-active' : ''}`}
+                    onClick={() => setTimingPanelVisible(!timingPanelVisible)}
+                  >
+                    Timing {timingPanelVisible ? 'On' : 'Off'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Circuit Minimap ({minimapSize}px)</div>
+                  <div className="settings-row__hint">Toggle live map and adjust size / opacity</div>
+                </div>
+                <div className="settings-segmented">
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${minimapVisible ? 'is-active' : ''}`}
+                    onClick={() => setMinimapVisible(!minimapVisible)}
+                  >
+                    {minimapVisible ? 'Visible' : 'Hidden'}
+                  </button>
+                  <input
+                    type="range"
+                    className="settings-slider"
+                    min={130}
+                    max={280}
+                    step={10}
+                    value={minimapSize}
+                    onChange={(e) => setMinimapSize(Number(e.target.value))}
+                  />
+                  <input
+                    type="range"
+                    className="settings-slider"
+                    min={0.35}
+                    max={1.0}
+                    step={0.05}
+                    value={minimapOpacity}
+                    onChange={(e) => setMinimapOpacity(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Dynamic Racing Line</div>
+                  <div className="settings-row__hint">Visual braking &amp; apex assist (F1-style colour guidance)</div>
+                </div>
+                <div className="settings-segmented">
+                  {RACING_LINE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        racingLineMode === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setRacingLineMode(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Racing Line Opacity ({Math.round(racingLineOpacity * 100)}%)
+                  </div>
+                  <div className="settings-row__hint">Adjust 3D racing line visibility</div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={0.2}
+                  max={1.0}
+                  step={0.05}
+                  value={racingLineOpacity}
+                  onChange={(e) => setRacingLineOpacity(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Developer Toolbar (F2)</div>
+                  <div className="settings-row__hint">Show inspection cameras and sync/physics debuggers</div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={developerMode}
+                    onChange={(e) => setDeveloperMode(e.target.checked)}
+                  />
+                  <span>{developerMode ? 'Enabled' : 'Hidden'}</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="settings-page__footer">
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={16} />}
+                onClick={resetHudDefaults}
+              >
+                Reset HUD Defaults
               </Button>
             </div>
           </Panel>

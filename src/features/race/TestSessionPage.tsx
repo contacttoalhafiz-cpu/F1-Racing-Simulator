@@ -6,26 +6,28 @@ import {
   Bug,
   Camera,
   Gauge,
-  Layers,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
   Settings,
+  Terminal,
 } from 'lucide-react';
 import { ROUTES } from '@/app/routes';
 import { Button } from '@/components/Button';
-import { GAME_CONFIG, type InspectionCameraMode, QUALITY_PRESETS } from '@/data/gameConfig';
+import { GAME_CONFIG, type InspectionCameraMode } from '@/data/gameConfig';
 import { GameCanvas } from '@/game/engine/GameCanvas';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
 import { useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { CircuitMinimap } from './CircuitMinimap';
 import {
   DrivingTelemetryCluster,
   PhysicsDebugDrawer,
   SyncDiagnosticsDrawer,
+  TimingPanel,
 } from './DrivingHud';
 import './TestSessionPage.css';
 
@@ -40,8 +42,8 @@ const CAMERA_MODES: Array<{ id: InspectionCameraMode; label: string }> = [
 ];
 
 /**
- * Quick Test session screen hosting the memoized 3D GameCanvas, compact
- * inspection toolbar, isolated 20Hz HUD, pause overlay, and debug drawers.
+ * Quick Test session screen with clean Normal Gameplay HUD (EA F1-inspired
+ * telemetry, timing, and live minimap) and collapsible Developer Mode (F2).
  */
 export function TestSessionPage() {
   const navigate = useNavigate();
@@ -63,19 +65,17 @@ export function TestSessionPage() {
   const setCockpitDebugOverrides = useSessionStore((state) => state.setCockpitDebugOverrides);
   const triggerVehicleReset = useSessionStore((state) => state.triggerVehicleReset);
 
-  const graphicsQuality = useSettingsStore((state) => state.graphicsQuality);
+  const developerMode = useSettingsStore((state) => state.developerMode);
+  const setDeveloperMode = useSettingsStore((state) => state.setDeveloperMode);
+  const hudVisible = useSettingsStore((state) => state.hudVisible);
+  const hudScale = useSettingsStore((state) => state.hudScale);
+  const hudOpacity = useSettingsStore((state) => state.hudOpacity);
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
   const setCockpitFov = useSettingsStore((state) => state.setCockpitFov);
-  const chaseFov = useSettingsStore((state) => state.chaseFov);
-  const transmissionMode = useSettingsStore((state) => state.transmissionMode);
-  const setTransmissionMode = useSettingsStore((state) => state.setTransmissionMode);
-  const absEnabled = useSettingsStore((state) => state.absEnabled);
-  const setAbsEnabled = useSettingsStore((state) => state.setAbsEnabled);
-  const tcEnabled = useSettingsStore((state) => state.tcEnabled);
-  const setTcEnabled = useSettingsStore((state) => state.setTcEnabled);
 
   const [fps, setFps] = useState<number>(0);
-  const trackLengthMeters = useMemo(() => Math.round(buildTrackData(TRACK_CONFIG).totalLength), []);
+  const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
+  const trackLengthKm = (trackData.totalLength / 1000).toFixed(2);
 
   useEffect(() => {
     if (!showFps && !physicsDebugEnabled && !syncDebugEnabled) return;
@@ -104,14 +104,8 @@ export function TestSessionPage() {
     pitchDeg: VEHICLE_CONFIG.mounts.cockpitCameraPitchDeg,
   };
 
-  const activeFov =
-    inspectionCamera === 'cockpit'
-      ? cockpitFov
-      : inspectionCamera === 'chase'
-        ? chaseFov
-        : inspectionCamera === 'car-inspection'
-          ? GAME_CONFIG.carInspectionFov
-          : GAME_CONFIG.trackInspectionFov;
+  // Prevent button clicks from holding keyboard focus and stealing Space/Enter
+  const preventFocus = (e: React.MouseEvent) => e.preventDefault();
 
   return (
     <div className="test-session">
@@ -120,113 +114,176 @@ export function TestSessionPage() {
       </div>
 
       <header className="test-session__hud-top">
-        <div className="test-session__session-panel">
-          <div className="test-session__session-head">
-            <span
-              className={`test-session__dot test-session__dot--${engineStatus}`}
-              aria-hidden="true"
-            />
-            <span className="test-session__title">
-              {TRACK_CONFIG.metadata.name.toUpperCase()} • {(trackLengthMeters / 1000).toFixed(2)} KM
-            </span>
+        {hudVisible && (
+          <div
+            className="f1-session"
+            style={{
+              opacity: hudOpacity,
+              transform: `scale(${hudScale})`,
+              transformOrigin: 'top left',
+            }}
+          >
+            <div className="f1-session__head">
+              <span
+                className={`test-session__dot test-session__dot--${engineStatus}`}
+                aria-hidden="true"
+              />
+              <span className="f1-session__type">FREE PRACTICE</span>
+              <span className="f1-session__divider">•</span>
+              <span className="f1-session__circuit">
+                {TRACK_CONFIG.metadata.name.toUpperCase()} ({trackLengthKm} KM)
+              </span>
+            </div>
+            <div className="f1-session__meta">
+              <span>LAP 1</span>
+              <span className="f1-session__divider">|</span>
+              <span>POS —</span>
+              <span className="f1-session__divider">|</span>
+              <span>
+                {errorMessage
+                  ? errorMessage
+                  : isPaused
+                    ? 'PAUSED'
+                    : engineStatus === 'ready'
+                      ? 'LIVE'
+                      : engineStatus.toUpperCase()}
+              </span>
+              {developerMode && showFps && (
+                <>
+                  <span className="f1-session__divider">|</span>
+                  <span>{fps} FPS</span>
+                </>
+              )}
+            </div>
           </div>
-          <div className="test-session__session-meta">
-            <span>SESSION: TEST DRIVE</span>
-            <span className="test-session__divider">|</span>
-            <span>
-              {errorMessage ? errorMessage : `SIM: ${isPaused ? 'PAUSED' : engineStatus.toUpperCase()}`}
-            </span>
-            {showFps && (
-              <>
-                <span className="test-session__divider">|</span>
-                <span>{fps} FPS</span>
-              </>
-            )}
-            <span className="test-session__divider">|</span>
-            <span>LAP —:—.———</span>
-          </div>
-        </div>
+        )}
 
-        <nav className="test-session__controls" aria-label="Inspection controls">
-          {CAMERA_MODES.map((mode) => (
-            <Button
-              key={mode.id}
-              className="test-session__tool-btn"
-              variant={inspectionCamera === mode.id ? 'primary' : 'secondary'}
-              size="md"
-              icon={mode.id === 'overview' ? <Camera size={14} /> : undefined}
-              onClick={() => setInspectionCamera(mode.id)}
-            >
-              {mode.label}
-            </Button>
-          ))}
-          <Button
-            className="test-session__tool-btn"
-            variant={showFps ? 'primary' : 'secondary'}
-            size="md"
-            icon={<Activity size={14} />}
-            onClick={() => setShowFps(!showFps)}
-          >
-            FPS
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant={physicsDebugEnabled ? 'primary' : 'secondary'}
-            size="md"
-            icon={<Gauge size={14} />}
-            onClick={() => setPhysicsDebugEnabled(!physicsDebugEnabled)}
-          >
-            Telemetry
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant={syncDebugEnabled ? 'primary' : 'secondary'}
-            size="md"
-            icon={<RefreshCw size={14} />}
-            onClick={() => setSyncDebugEnabled(!syncDebugEnabled)}
-          >
-            Sync
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant={debugOverlayEnabled ? 'primary' : 'secondary'}
-            size="md"
-            icon={<Bug size={14} />}
-            onClick={() => setDebugOverlayEnabled(!debugOverlayEnabled)}
-          >
-            Mounts
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant={isPaused ? 'primary' : 'secondary'}
-            size="md"
-            icon={isPaused ? <Play size={14} /> : <Pause size={14} />}
-            onClick={() => setIsPaused(!isPaused)}
-          >
-            {isPaused ? 'Resume' : 'Pause'}
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant="secondary"
-            size="md"
-            icon={<Settings size={14} />}
-            onClick={() => navigate(ROUTES.SETTINGS)}
-          >
-            Settings
-          </Button>
-          <Button
-            className="test-session__tool-btn"
-            variant="primary"
-            size="md"
-            icon={<ArrowLeft size={14} />}
-            onClick={() => navigate(ROUTES.MENU)}
-          >
-            Menu
-          </Button>
-        </nav>
+        <div className="test-session__top-right-wrap">
+          {!developerMode ? (
+            <div className="f1-quick-actions">
+              <button
+                type="button"
+                className="f1-quick-btn"
+                onMouseDown={preventFocus}
+                onClick={() => setIsPaused(!isPaused)}
+                title="Pause / Resume (Esc)"
+              >
+                {isPaused ? <Play size={13} /> : <Pause size={13} />}
+                <span>{isPaused ? 'Resume' : 'Pause'}</span>
+              </button>
+              <button
+                type="button"
+                className="f1-quick-btn"
+                onMouseDown={preventFocus}
+                onClick={() => setDeveloperMode(true)}
+                title="Open Developer Toolbar (F2)"
+              >
+                <Terminal size={13} />
+                <span>Dev (F2)</span>
+              </button>
+            </div>
+          ) : (
+            <nav className="test-session__controls" aria-label="Developer controls">
+              {CAMERA_MODES.map((mode) => (
+                <Button
+                  key={mode.id}
+                  className="test-session__tool-btn"
+                  variant={inspectionCamera === mode.id ? 'primary' : 'secondary'}
+                  size="md"
+                  icon={mode.id === 'overview' ? <Camera size={14} /> : undefined}
+                  onMouseDown={preventFocus}
+                  onClick={() => setInspectionCamera(mode.id)}
+                >
+                  {mode.label}
+                </Button>
+              ))}
+              <Button
+                className="test-session__tool-btn"
+                variant={showFps ? 'primary' : 'secondary'}
+                size="md"
+                icon={<Activity size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setShowFps(!showFps)}
+              >
+                FPS
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant={physicsDebugEnabled ? 'primary' : 'secondary'}
+                size="md"
+                icon={<Gauge size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setPhysicsDebugEnabled(!physicsDebugEnabled)}
+              >
+                Telemetry
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant={syncDebugEnabled ? 'primary' : 'secondary'}
+                size="md"
+                icon={<RefreshCw size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setSyncDebugEnabled(!syncDebugEnabled)}
+              >
+                Sync
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant={debugOverlayEnabled ? 'primary' : 'secondary'}
+                size="md"
+                icon={<Bug size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setDebugOverlayEnabled(!debugOverlayEnabled)}
+              >
+                Mounts
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant={isPaused ? 'primary' : 'secondary'}
+                size="md"
+                icon={isPaused ? <Play size={14} /> : <Pause size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setIsPaused(!isPaused)}
+              >
+                {isPaused ? 'Resume' : 'Pause'}
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant="secondary"
+                size="md"
+                icon={<Settings size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => navigate(ROUTES.SETTINGS)}
+              >
+                Settings
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant="secondary"
+                size="md"
+                icon={<Terminal size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => setDeveloperMode(false)}
+              >
+                Hide (F2)
+              </Button>
+              <Button
+                className="test-session__tool-btn"
+                variant="primary"
+                size="md"
+                icon={<ArrowLeft size={14} />}
+                onMouseDown={preventFocus}
+                onClick={() => navigate(ROUTES.MENU)}
+              >
+                Menu
+              </Button>
+            </nav>
+          )}
+          <TimingPanel />
+        </div>
       </header>
 
-      {debugOverlayEnabled && (
+      {developerMode && debugOverlayEnabled && (
         <aside className="test-session__debug-drawer" aria-label="Cockpit Debug Inspector">
           <div className="test-session__debug-header">
             <span>COCKPIT &amp; MOUNT DEBUG</span>
@@ -237,7 +294,6 @@ export function TestSessionPage() {
                 setCockpitDebugOverrides(null);
                 setCockpitFov(GAME_CONFIG.defaultFov);
               }}
-              title="Reset camera calibration"
             >
               <RotateCcw size={13} /> Reset
             </button>
@@ -314,10 +370,10 @@ export function TestSessionPage() {
       {isPaused && (
         <div className="test-session__pause-overlay" role="dialog" aria-label="Simulation Paused">
           <div className="test-session__pause-card">
-            <h2>SIMULATION PAUSED</h2>
+            <h2>SESSION PAUSED</h2>
             <p>
               W/Up: Throttle • Space: Brake • S/Down: Reverse • A/D: Steer • Q/E: Shift • R: Reset •
-              C: Camera
+              C: Camera • F2: Dev
             </p>
             <div className="test-session__pause-actions">
               <Button variant="primary" size="md" onClick={() => setIsPaused(false)}>
@@ -334,7 +390,7 @@ export function TestSessionPage() {
                 Reset Car to Grid (R)
               </Button>
               <Button variant="secondary" size="md" onClick={() => navigate(ROUTES.SETTINGS)}>
-                Settings
+                HUD &amp; Driving Settings
               </Button>
               <Button variant="secondary" size="md" onClick={() => navigate(ROUTES.MENU)}>
                 Return to Menu
@@ -345,43 +401,7 @@ export function TestSessionPage() {
       )}
 
       <footer className="test-session__hud-bottom">
-        <div className="test-session__readout">
-          <Layers size={14} />
-          <span>{QUALITY_PRESETS[graphicsQuality].label.toUpperCase()}</span>
-          <span className="test-session__divider">|</span>
-          <span>VFOV {activeFov}°</span>
-          <span className="test-session__divider">|</span>
-          <button
-            type="button"
-            className="test-session__assist-btn"
-            onClick={() => setTransmissionMode(transmissionMode === 'auto' ? 'manual' : 'auto')}
-          >
-            {transmissionMode.toUpperCase()}
-          </button>
-          <button
-            type="button"
-            className={`test-session__assist-btn ${absEnabled ? 'is-on' : ''}`}
-            onClick={() => setAbsEnabled(!absEnabled)}
-          >
-            ABS
-          </button>
-          <button
-            type="button"
-            className={`test-session__assist-btn ${tcEnabled ? 'is-on' : ''}`}
-            onClick={() => setTcEnabled(!tcEnabled)}
-          >
-            TC
-          </button>
-          <button
-            type="button"
-            className="test-session__assist-btn"
-            onClick={triggerVehicleReset}
-            title="Reset vehicle to starting grid (R)"
-          >
-            RESET
-          </button>
-        </div>
-
+        <CircuitMinimap trackData={trackData} />
         <DrivingTelemetryCluster />
       </footer>
     </div>

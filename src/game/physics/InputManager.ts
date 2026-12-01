@@ -6,6 +6,7 @@ export interface InputCallbacks {
   onReset?: () => void;
   onCameraCycle?: () => void;
   onPauseToggle?: () => void;
+  onDeveloperToggle?: () => void;
 }
 
 const GAMEPAD_DEADZONE = 0.15;
@@ -76,6 +77,10 @@ export class InputManager {
         else if (code === 'KeyR') this.callbacks.onReset?.();
         else if (code === 'KeyC') this.callbacks.onCameraCycle?.();
         else if (code === 'Escape') this.callbacks.onPauseToggle?.();
+        else if (code === 'F2') {
+          e.preventDefault();
+          this.callbacks.onDeveloperToggle?.();
+        }
       }
       this.keys.add(code);
     };

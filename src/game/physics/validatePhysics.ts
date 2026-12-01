@@ -5,6 +5,8 @@ import {
   computeChaseCameraTransform,
   computeCockpitWorldTransform,
 } from '@/game/engine/CameraRig';
+import { buildMinimapProjection } from '@/features/race/CircuitMinimap';
+import { buildRacingLine, classifyRacingLineColor } from '@/game/track/RacingLineBuilder';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import {
@@ -666,6 +668,56 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
       name: '42. Camera transition forward-axis alignment',
       passed: errDeg < 0.01,
       detail: `headingAlignmentErr=${errDeg.toExponential(2)}°`,
+    });
+  }
+
+  // 43. Dynamic racing line trajectory & boundary margin
+  {
+    const rl = buildRacingLine(trackData);
+    const maxLatOffset = rl.samples.reduce((m, s) => Math.max(m, Math.abs(s.lateralOffset)), 0);
+    const cornerCount = rl.samples.filter((s) => s.isCorner).length;
+    checks.push({
+      name: '43. Racing line continuous trajectory & track margin',
+      passed:
+        rl.samples.length === trackData.samples.length &&
+        rl.minTrackMarginM >= 1.4 &&
+        maxLatOffset > 2.5 &&
+        cornerCount > 50,
+      detail: `samples=${rl.samples.length}, minMargin=${rl.minTrackMarginM.toFixed(2)}m, maxLat=${maxLatOffset.toFixed(2)}m, corners=${cornerCount}`,
+    });
+  }
+
+  // 44. Racing line speed profile & dynamic colour responsiveness
+  {
+    const rl = buildRacingLine(trackData);
+    const minTargetKmh = Math.min(...rl.samples.map((s) => s.targetSpeedMs)) * 3.6;
+    const maxTargetKmh = Math.max(...rl.samples.map((s) => s.targetSpeedMs)) * 3.6;
+    const lowSpeedColor = classifyRacingLineColor(12, 20, 0); // 43 vs 72 km/h -> Green (0)
+    const overspeedColor = classifyRacingLineColor(45, 20, 0); // 162 vs 72 km/h -> Red (3)
+    checks.push({
+      name: '44. Racing line speed profile & dynamic color guidance',
+      passed:
+        minTargetKmh < 130 &&
+        maxTargetKmh > 290 &&
+        lowSpeedColor === 0 &&
+        overspeedColor === 3,
+      detail: `targetRange=[${minTargetKmh.toFixed(0)}, ${maxTargetKmh.toFixed(0)}]km/h, colors=[${lowSpeedColor}, ${overspeedColor}]`,
+    });
+  }
+
+  // 45. Live circuit minimap projection & start/finish marker
+  {
+    const proj = buildMinimapProjection(trackData);
+    const vbParts = proj.viewBox.split(' ').map(Number);
+    const validVb = vbParts.length === 4 && vbParts[2] > 1000 && vbParts[3] > 600;
+    checks.push({
+      name: '45. Live circuit minimap projection & start/finish marker',
+      passed:
+        validVb &&
+        proj.trackPath.startsWith('M ') &&
+        proj.pitPath.startsWith('M ') &&
+        proj.sectorMarkers.length === 3,
+      detail: `viewBox=[${proj.viewBox}], sectors=${proj.sectorMarkers.length}`,
     });
   }
 

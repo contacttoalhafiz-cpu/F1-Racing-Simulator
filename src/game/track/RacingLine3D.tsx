@@ -1,0 +1,148 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { liveVehiclePose } from '@/store/useSessionStore';
+import { useSettingsStore } from '@/store/useSettingsStore';
+import {
+  buildRacingLine,
+  classifyRacingLineColor,
+  type RacingLineGuidanceLevel,
+} from './RacingLineBuilder';
+import type { BuiltTrackData } from './TrackBuilder';
+
+interface RacingLine3DProps {
+  trackData: BuiltTrackData;
+}
+
+const LEVEL_COLORS: Record<RacingLineGuidanceLevel, THREE.Color> = {
+  0: new THREE.Color('#22c55e'), // Green: accelerate / maintain
+  1: new THREE.Color('#eab308'), // Yellow: lift / prepare to brake
+  2: new THREE.Color('#f97316'), // Orange: moderate braking
+  3: new THREE.Color('#ef4444'), // Red: significant braking
+};
+
+/**
+ * Creates a sleek forward-pointing chevron/ribbon segment geometry lying flat in XZ.
+ */
+function createChevronGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  // Pointing along +Z in local shape (since yaw = atan2(tan.x, tan.z))
+  shape.moveTo(-0.55, -1.1);
+  shape.lineTo(0.0, -0.55);
+  shape.lineTo(0.55, -1.1);
+  shape.lineTo(0.55, 0.55);
+  shape.lineTo(0.0, 1.15);
+  shape.lineTo(-0.55, 0.55);
+  shape.closePath();
+
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateX(-Math.PI / 2);
+  // rotateX(-PI/2) maps (x, y, 0) -> (x, 0, -y), so invert Z to keep tip pointing +Z
+  geo.scale(1, 1, -1);
+  return geo;
+}
+
+/**
+ * Instanced 3D dynamic racing line rendered flush with the track surface,
+ * updating per-segment colour guidance from live vehicle speed with zero React re-renders.
+ */
+export const RacingLine3D = memo(function RacingLine3D({ trackData }: RacingLine3DProps) {
+  const racingLineMode = useSettingsStore((s) => s.racingLineMode);
+  const racingLineOpacity = useSettingsStore((s) => s.racingLineOpacity);
+
+  const racingLine = useMemo(() => buildRacingLine(trackData), [trackData]);
+  const chevronGeo = useMemo(() => createChevronGeometry(), []);
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const prevLevelsRef = useRef<Uint8Array>(new Uint8Array(racingLine.samples.length));
+  const scratchColor = useMemo(() => new THREE.Color(), []);
+
+  useEffect(() => {
+    return () => {
+      chevronGeo.dispose();
+    };
+  }, [chevronGeo]);
+
+  // Populate static instance matrices & initial colors when mode changes
+  useLayoutEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh || racingLineMode === 'off') return;
+
+    const dummy = new THREE.Object3D();
+    const cornersOnly = racingLineMode === 'corners';
+
+    racingLine.samples.forEach((sample, idx) => {
+      dummy.position.set(sample.position.x, 0.178, sample.position.z);
+      dummy.rotation.set(0, sample.yaw, 0);
+      const visible = !cornersOnly || sample.isCorner;
+      dummy.scale.set(visible ? 1 : 0, visible ? 1 : 0, visible ? 1 : 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+      mesh.setColorAt(idx, LEVEL_COLORS[0]);
+      prevLevelsRef.current[idx] = 0;
+    });
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [racingLine, racingLineMode]);
+
+  useFrame((_, delta) => {
+    const mesh = meshRef.current;
+    if (!mesh || racingLineMode === 'off' || !mesh.instanceColor) return;
+
+    const playerSpeedMs = liveVehiclePose.speedMs;
+    const samples = racingLine.samples;
+    const prevLevels = prevLevelsRef.current;
+    const lerpFactor = Math.min(1, 10 * delta);
+    let dirty = false;
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (racingLineMode === 'corners' && !s.isCorner) continue;
+
+      const prev = prevLevels[i] as RacingLineGuidanceLevel;
+      const next = classifyRacingLineColor(playerSpeedMs, s.targetSpeedMs, prev);
+      if (next !== prev) {
+        prevLevels[i] = next;
+      }
+
+      mesh.getColorAt(i, scratchColor);
+      const targetColor = LEVEL_COLORS[next];
+      if (
+        Math.abs(scratchColor.r - targetColor.r) > 0.01 ||
+        Math.abs(scratchColor.g - targetColor.g) > 0.01 ||
+        Math.abs(scratchColor.b - targetColor.b) > 0.01
+      ) {
+        scratchColor.lerp(targetColor, lerpFactor);
+        mesh.setColorAt(i, scratchColor);
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+  });
+
+  if (racingLineMode === 'off') return null;
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[chevronGeo, undefined, racingLine.samples.length]}
+      frustumCulled={false}
+      renderOrder={2}
+      name="dynamic-racing-line"
+    >
+      <meshBasicMaterial
+        transparent
+        opacity={racingLineOpacity}
+        depthWrite={false}
+        polygonOffset
+        polygonOffsetFactor={-5}
+        polygonOffsetUnits={-5}
+        toneMapped={false}
+      />
+    </instancedMesh>
+  );
+});
+

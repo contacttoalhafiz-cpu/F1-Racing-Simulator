@@ -16,6 +16,7 @@ import {
 } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { PitLane } from './PitLane';
+import { RacingLine3D } from './RacingLine3D';
 import { TrackBarriers } from './TrackBarriers';
 import { buildTrackData } from './TrackBuilder';
 import { TRACK_CONFIG } from './TrackConfig';
@@ -103,6 +104,10 @@ export const Track = memo(function Track() {
       },
       onPauseToggle: () => {
         setIsPaused(!useSessionStore.getState().isPaused);
+      },
+      onDeveloperToggle: () => {
+        const current = useSettingsStore.getState().developerMode;
+        useSettingsStore.getState().setDeveloperMode(!current);
       },
     });
     return inputManager.attach();
@@ -254,6 +259,7 @@ export const Track = memo(function Track() {
     <group name="apex-valley-circuit">
       <TrackEnvironment />
       <TrackSurface trackData={trackData} />
+      <RacingLine3D trackData={trackData} />
       <TrackKerbs trackData={trackData} />
       <TrackBarriers trackData={trackData} />
       <PitLane trackData={trackData} />

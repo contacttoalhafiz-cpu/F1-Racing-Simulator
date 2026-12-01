@@ -3,17 +3,9 @@ import { liveSyncDiagnostics, useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 const SHIFT_LEDS = [
-  '#22c55e',
-  '#22c55e',
-  '#22c55e',
-  '#22c55e',
-  '#ef4444',
-  '#ef4444',
-  '#ef4444',
-  '#ef4444',
-  '#38bdf8',
-  '#38bdf8',
-  '#38bdf8',
+  '#22c55e', '#22c55e', '#22c55e', '#22c55e', '#22c55e',
+  '#ef4444', '#ef4444', '#ef4444', '#ef4444', '#ef4444',
+  '#a855f7', '#a855f7', '#a855f7', '#a855f7', '#a855f7',
 ];
 
 function fmtVec(v: [number, number, number]): string {
@@ -21,20 +13,72 @@ function fmtVec(v: [number, number, number]): string {
 }
 
 /**
- * Isolated 20 Hz telemetry HUD & debug drawers so high-frequency state updates
- * never trigger re-renders in TestSessionPage or GameCanvas.
+ * Top-right EA F1-inspired timing panel (prepared for future lap/sector timing;
+ * displays honest unavailable states with zero fabricated lap times).
+ */
+export function TimingPanel() {
+  const hudVisible = useSettingsStore((s) => s.hudVisible);
+  const timingPanelVisible = useSettingsStore((s) => s.timingPanelVisible);
+  const hudScale = useSettingsStore((s) => s.hudScale);
+  const hudOpacity = useSettingsStore((s) => s.hudOpacity);
+  const developerMode = useSettingsStore((s) => s.developerMode);
+
+  if (!hudVisible || !timingPanelVisible || developerMode) return null;
+
+  return (
+    <aside
+      className="f1-timing"
+      style={{
+        opacity: hudOpacity,
+        transform: `scale(${hudScale})`,
+        transformOrigin: 'top right',
+      }}
+      aria-label="Timing Information"
+    >
+      <div className="f1-timing__row f1-timing__row--primary">
+        <span className="f1-timing__label">CURRENT</span>
+        <span className="f1-timing__value">—:—.———</span>
+      </div>
+      <div className="f1-timing__subgrid">
+        <div>
+          <span className="f1-timing__sublabel">PREV</span>
+          <span className="f1-timing__subval">—:—.———</span>
+        </div>
+        <div>
+          <span className="f1-timing__sublabel">BEST</span>
+          <span className="f1-timing__subval">—:—.———</span>
+        </div>
+        <div>
+          <span className="f1-timing__sublabel">DELTA</span>
+          <span className="f1-timing__subval">—.———</span>
+        </div>
+      </div>
+      <div className="f1-timing__sectors" aria-label="Sector indicators">
+        <span className="f1-timing__sector">S1 —</span>
+        <span className="f1-timing__sector">S2 —</span>
+        <span className="f1-timing__sector">S3 —</span>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Bottom-right EA Sports F1-inspired digital racing instrument cluster.
+ * Subscribes to 20 Hz telemetry independently of GameCanvas.
  */
 export function DrivingTelemetryCluster() {
   const telemetry = useSessionStore((s) => s.telemetry);
   const inspectionCamera = useSessionStore((s) => s.inspectionCamera);
   const hudVisible = useSettingsStore((s) => s.hudVisible);
+  const speedometerVisible = useSettingsStore((s) => s.speedometerVisible);
   const hudScale = useSettingsStore((s) => s.hudScale);
+  const hudOpacity = useSettingsStore((s) => s.hudOpacity);
   const transmissionMode = useSettingsStore((s) => s.transmissionMode);
   const absEnabled = useSettingsStore((s) => s.absEnabled);
   const tcEnabled = useSettingsStore((s) => s.tcEnabled);
 
   const isDrivingCamera = inspectionCamera === 'chase' || inspectionCamera === 'cockpit';
-  if (!hudVisible || !isDrivingCamera) return null;
+  if (!hudVisible || !speedometerVisible || !isDrivingCamera) return null;
 
   const gearLabel =
     telemetry == null
@@ -46,72 +90,103 @@ export function DrivingTelemetryCluster() {
           : String(telemetry.gear);
 
   const rpm = telemetry?.rpm ?? 3800;
-  const rpmBarPct = Math.max(0, Math.min(100, ((rpm - 3500) / (13000 - 3500)) * 100));
+  const speedKmh = Math.round(telemetry?.speedKmh ?? 0);
+  const rpmPct = Math.max(0, Math.min(100, ((rpm - 3500) / (13000 - 3500)) * 100));
   const ledFrac = Math.max(0, Math.min(1, (rpm - 7200) / (12800 - 7200)));
   const litLeds = Math.round(ledFrac * SHIFT_LEDS.length);
+  const revLimiterActive = rpm >= 12750;
+
+  const absIntervening =
+    absEnabled &&
+    telemetry != null &&
+    (telemetry.wheels.fl.locked ||
+      telemetry.wheels.fr.locked ||
+      telemetry.wheels.rl.locked ||
+      telemetry.wheels.rr.locked);
+
+  const tcIntervening =
+    tcEnabled &&
+    telemetry != null &&
+    (telemetry.wheels.rl.spinning || telemetry.wheels.rr.spinning);
+
+  const isCompact = inspectionCamera === 'cockpit';
 
   return (
     <div
-      className={`test-session__telemetry ${
-        inspectionCamera === 'cockpit' ? 'test-session__telemetry--compact' : ''
+      className={`f1-cluster ${isCompact ? 'f1-cluster--compact' : ''} ${
+        revLimiterActive ? 'f1-cluster--limiter' : ''
       }`}
-      style={{ transform: `scale(${hudScale})`, transformOrigin: 'bottom right' }}
+      style={{
+        opacity: hudOpacity,
+        transform: `scale(${hudScale})`,
+        transformOrigin: 'bottom right',
+      }}
+      aria-label="Vehicle Telemetry Cluster"
     >
-      {inspectionCamera === 'chase' && (
+      {!isCompact && (
         <>
-          <div className="test-session__leds" aria-label="Shift indicator LEDs">
+          <div className="f1-cluster__leds" aria-label="Shift indicator LEDs">
             {SHIFT_LEDS.map((color, idx) => (
               <span
                 key={idx}
-                className="test-session__led"
+                className="f1-cluster__led"
                 style={{
-                  backgroundColor: idx < litLeds ? color : 'rgba(255, 255, 255, 0.1)',
+                  backgroundColor: idx < litLeds ? color : 'rgba(255, 255, 255, 0.08)',
                 }}
               />
             ))}
           </div>
-          <div className="test-session__rpm-track" aria-label="Engine RPM bar">
-            <div className="test-session__rpm-fill" style={{ width: `${rpmBarPct}%` }} />
+          <div className="f1-cluster__rpm-bar" aria-label="Engine RPM bar">
+            <div className="f1-cluster__rpm-fill" style={{ width: `${rpmPct}%` }} />
           </div>
         </>
       )}
 
-      <div className="test-session__telemetry-main">
-        <div className="test-session__gear-box">
-          <div className="test-session__gear">{gearLabel}</div>
-          <div className="test-session__gear-mode">{transmissionMode.toUpperCase()}</div>
+      <div className="f1-cluster__body">
+        <div className="f1-cluster__gear-col">
+          <div
+            className={`f1-cluster__gear ${
+              gearLabel === 'R' ? 'is-reverse' : gearLabel === 'N' ? 'is-neutral' : ''
+            }`}
+          >
+            {gearLabel}
+          </div>
+          <div className="f1-cluster__mode">{transmissionMode.toUpperCase()}</div>
         </div>
 
-        <div className="test-session__speed-block">
-          <div className="test-session__speed">{Math.round(telemetry?.speedKmh ?? 0)}</div>
-          <div className="test-session__unit">KM/H • {Math.round(rpm)} RPM</div>
+        <div className="f1-cluster__speed-col">
+          <div className="f1-cluster__speed">{speedKmh}</div>
+          <div className="f1-cluster__meta">
+            <span>KM/H</span>
+            <span>{Math.round(rpm)} RPM</span>
+          </div>
         </div>
 
-        {inspectionCamera === 'chase' && (
-          <div className="test-session__pedals">
-            <div className="test-session__pedal-row">
+        {!isCompact && (
+          <div className="f1-cluster__inputs">
+            <div className="f1-cluster__input-row">
               <span>THR</span>
-              <div className="test-session__bar-track">
+              <div className="f1-cluster__track">
                 <div
-                  className="test-session__bar-fill test-session__bar-fill--throttle"
+                  className="f1-cluster__fill f1-cluster__fill--thr"
                   style={{ width: `${Math.round((telemetry?.throttle ?? 0) * 100)}%` }}
                 />
               </div>
             </div>
-            <div className="test-session__pedal-row">
+            <div className="f1-cluster__input-row">
               <span>BRK</span>
-              <div className="test-session__bar-track">
+              <div className="f1-cluster__track">
                 <div
-                  className="test-session__bar-fill test-session__bar-fill--brake"
+                  className="f1-cluster__fill f1-cluster__fill--brk"
                   style={{ width: `${Math.round((telemetry?.brake ?? 0) * 100)}%` }}
                 />
               </div>
             </div>
-            <div className="test-session__pedal-row">
+            <div className="f1-cluster__input-row">
               <span>STR</span>
-              <div className="test-session__bar-track test-session__bar-track--steer">
+              <div className="f1-cluster__track">
                 <div
-                  className="test-session__steer-thumb"
+                  className="f1-cluster__steer-dot"
                   style={{ left: `${50 - (telemetry?.steer ?? 0) * 45}%` }}
                 />
               </div>
@@ -119,9 +194,23 @@ export function DrivingTelemetryCluster() {
           </div>
         )}
 
-        <div className="test-session__assist-tags">
-          <span className={`test-session__tag ${absEnabled ? 'is-active' : ''}`}>ABS</span>
-          <span className={`test-session__tag ${tcEnabled ? 'is-active' : ''}`}>TC</span>
+        <div className="f1-cluster__assists">
+          <span
+            className={`f1-cluster__tag ${absEnabled ? 'is-on' : ''} ${
+              absIntervening ? 'is-intervening' : ''
+            }`}
+          >
+            ABS
+          </span>
+          <span
+            className={`f1-cluster__tag ${tcEnabled ? 'is-on' : ''} ${
+              tcIntervening ? 'is-intervening' : ''
+            }`}
+          >
+            TC
+          </span>
+          {!isCompact && <span className="f1-cluster__tag is-future">ERS —</span>}
+          {!isCompact && <span className="f1-cluster__tag is-future">DRS —</span>}
         </div>
       </div>
     </div>
@@ -129,11 +218,12 @@ export function DrivingTelemetryCluster() {
 }
 
 export function PhysicsDebugDrawer({ fps }: { fps: number }) {
+  const developerMode = useSettingsStore((s) => s.developerMode);
   const physicsDebugEnabled = useSessionStore((s) => s.physicsDebugEnabled);
   const telemetry = useSessionStore((s) => s.telemetry);
   const inspectionCamera = useSessionStore((s) => s.inspectionCamera);
 
-  if (!physicsDebugEnabled || !telemetry) return null;
+  if (!developerMode || !physicsDebugEnabled || !telemetry) return null;
 
   return (
     <aside className="test-session__physics-drawer" aria-label="Physics Debug Panel">
@@ -189,12 +279,13 @@ export function PhysicsDebugDrawer({ fps }: { fps: number }) {
 }
 
 export function SyncDiagnosticsDrawer() {
+  const developerMode = useSettingsStore((s) => s.developerMode);
   const syncDebugEnabled = useSessionStore((s) => s.syncDebugEnabled);
   const syncRenderMode = useSessionStore((s) => s.syncRenderMode);
   const setSyncRenderMode = useSessionStore((s) => s.setSyncRenderMode);
-  useSessionStore((s) => s.telemetry); // Refresh at 20 Hz when open
+  useSessionStore((s) => s.telemetry);
 
-  if (!syncDebugEnabled) return null;
+  if (!developerMode || !syncDebugEnabled) return null;
   const d = liveSyncDiagnostics;
 
   return (
@@ -230,4 +321,3 @@ export function SyncDiagnosticsDrawer() {
     </aside>
   );
 }
-
