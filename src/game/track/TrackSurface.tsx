@@ -91,16 +91,50 @@ function buildVariableRibbonGeometry(
 export function TrackSurface({ trackData }: TrackSurfaceProps) {
   const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
 
-  const { roadGeometry, leftLineGeometry, rightLineGeometry, asphaltTexture } = useMemo(() => {
+  const {
+    roadGeometry,
+    leftLineGeometry,
+    rightLineGeometry,
+    asphaltTexture,
+    finishWhiteMat,
+    finishDarkMat,
+    gridLineMat,
+  } = useMemo(() => {
     const road = buildVariableRibbonGeometry(trackData, (hw) => [-hw, hw], 0.16);
-    const leftLine = buildVariableRibbonGeometry(trackData, (hw) => [-hw + 0.14, -hw + 0.36], 0.21);
-    const rightLine = buildVariableRibbonGeometry(trackData, (hw) => [hw - 0.36, hw - 0.14], 0.21);
+    const leftLine = buildVariableRibbonGeometry(trackData, (hw) => [-hw + 0.14, -hw + 0.36], 0.172);
+    const rightLine = buildVariableRibbonGeometry(trackData, (hw) => [hw - 0.36, hw - 0.14], 0.172);
     const tex = createAsphaltTexture();
+
+    const fWhite = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.5,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const fDark = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      roughness: 0.55,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const gLine = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.5,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+
     return {
       roadGeometry: road,
       leftLineGeometry: leftLine,
       rightLineGeometry: rightLine,
       asphaltTexture: tex,
+      finishWhiteMat: fWhite,
+      finishDarkMat: fDark,
+      gridLineMat: gLine,
     };
   }, [trackData]);
 
@@ -137,8 +171,8 @@ export function TrackSurface({ trackData }: TrackSurfaceProps) {
           roughness={0.86}
           metalness={0.08}
           polygonOffset
-          polygonOffsetFactor={-4}
-          polygonOffsetUnits={-4}
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
         />
       </mesh>
 
@@ -148,8 +182,8 @@ export function TrackSurface({ trackData }: TrackSurfaceProps) {
           color="#f1f5f9"
           roughness={0.6}
           polygonOffset
-          polygonOffsetFactor={-5}
-          polygonOffsetUnits={-5}
+          polygonOffsetFactor={-3}
+          polygonOffsetUnits={-3}
         />
       </mesh>
       <mesh geometry={rightLineGeometry}>
@@ -157,14 +191,14 @@ export function TrackSurface({ trackData }: TrackSurfaceProps) {
           color="#f1f5f9"
           roughness={0.6}
           polygonOffset
-          polygonOffsetFactor={-5}
-          polygonOffsetUnits={-5}
+          polygonOffsetFactor={-3}
+          polygonOffsetUnits={-3}
         />
       </mesh>
 
       {/* Checkered Start / Finish Line & Start Gantry */}
       <group
-        position={[startFinishSample.position.x, 0.21, startFinishSample.position.z]}
+        position={[startFinishSample.position.x, 0.172, startFinishSample.position.z]}
         rotation={[0, startYaw, 0]}
       >
         {Array.from({ length: 14 }).map((_, col) =>
@@ -173,9 +207,12 @@ export function TrackSurface({ trackData }: TrackSurfaceProps) {
             const xOffset = -startHalfW + 0.9 + col * ((startFinishSample.width - 1.8) / 13);
             const zOffset = (row - 0.5) * 0.9;
             return (
-              <mesh key={`${col}-${row}`} position={[xOffset, 0, zOffset]}>
+              <mesh
+                key={`${col}-${row}`}
+                position={[xOffset, 0, zOffset]}
+                material={isWhite ? finishWhiteMat : finishDarkMat}
+              >
                 <boxGeometry args={[1.05, 0.008, 0.9]} />
-                <meshStandardMaterial color={isWhite ? '#f8fafc' : '#0f172a'} roughness={0.5} />
               </mesh>
             );
           }),
@@ -212,20 +249,17 @@ export function TrackSurface({ trackData }: TrackSurfaceProps) {
       {startingGrid.map((slot) => (
         <group
           key={slot.slot}
-          position={[slot.position[0], 0.21, slot.position[2]]}
+          position={[slot.position[0], 0.172, slot.position[2]]}
           rotation={[0, slot.rotationY, 0]}
         >
-          <mesh position={[0, 0, -2.9]}>
+          <mesh position={[0, 0, -2.9]} material={gridLineMat}>
             <boxGeometry args={[2.3, 0.008, 0.2]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.5} />
           </mesh>
-          <mesh position={[-1.05, 0, -2.2]}>
+          <mesh position={[-1.05, 0, -2.2]} material={gridLineMat}>
             <boxGeometry args={[0.18, 0.008, 1.5]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.5} />
           </mesh>
-          <mesh position={[1.05, 0, -2.2]}>
+          <mesh position={[1.05, 0, -2.2]} material={gridLineMat}>
             <boxGeometry args={[0.18, 0.008, 1.5]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.5} />
           </mesh>
         </group>
       ))}

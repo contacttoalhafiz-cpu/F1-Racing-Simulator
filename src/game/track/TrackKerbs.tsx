@@ -95,7 +95,13 @@ export function TrackKerbs({ trackData }: TrackKerbsProps) {
         receiveShadow={shadowsEnabled}
       >
         <boxGeometry args={[TRACK_CONFIG.kerbWidth, 0.05, TRACK_CONFIG.kerbLengthStep * 0.96]} />
-        <meshStandardMaterial color="#dc2626" roughness={0.55} />
+        <meshStandardMaterial
+          color="#dc2626"
+          roughness={0.55}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
+        />
       </instancedMesh>
 
       <instancedMesh
@@ -104,7 +110,13 @@ export function TrackKerbs({ trackData }: TrackKerbsProps) {
         receiveShadow={shadowsEnabled}
       >
         <boxGeometry args={[TRACK_CONFIG.kerbWidth, 0.05, TRACK_CONFIG.kerbLengthStep * 0.96]} />
-        <meshStandardMaterial color="#f1f5f9" roughness={0.55} />
+        <meshStandardMaterial
+          color="#f1f5f9"
+          roughness={0.55}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
+        />
       </instancedMesh>
     </group>
   );

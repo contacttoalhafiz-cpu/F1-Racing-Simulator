@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, ArrowLeft, Bug, Camera, Layers, RotateCcw, Settings } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  Bug,
+  Camera,
+  Gauge,
+  Layers,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings,
+} from 'lucide-react';
 import { ROUTES } from '@/app/routes';
 import { Button } from '@/components/Button';
 import { GAME_CONFIG, type InspectionCameraMode, QUALITY_PRESETS } from '@/data/gameConfig';
@@ -18,12 +29,28 @@ const CAMERA_MODES: Array<{ id: InspectionCameraMode; label: string }> = [
   { id: 'hairpin', label: 'Hairpin' },
   { id: 'pit-lane', label: 'Pit Lane' },
   { id: 'cockpit', label: 'Cockpit' },
-  { id: 'car-inspection', label: 'Car Inspect' },
+  { id: 'chase', label: 'Chase' },
+  { id: 'car-inspection', label: 'Inspect' },
+];
+
+const SHIFT_LEDS = [
+  '#22c55e',
+  '#22c55e',
+  '#22c55e',
+  '#22c55e',
+  '#ef4444',
+  '#ef4444',
+  '#ef4444',
+  '#ef4444',
+  '#3b82f6',
+  '#3b82f6',
+  '#3b82f6',
 ];
 
 /**
  * Quick Test session screen hosting the 3D GameCanvas, compact single-row
- * inspection camera toolbar, optional FPS counter, and dev-only cockpit debug drawer.
+ * inspection camera toolbar, live driving telemetry HUD, pause overlay,
+ * and optional cockpit mount / physics debug drawers.
  */
 export function TestSessionPage() {
   const navigate = useNavigate();
@@ -33,21 +60,32 @@ export function TestSessionPage() {
   const setInspectionCamera = useSessionStore((state) => state.setInspectionCamera);
   const showFps = useSessionStore((state) => state.showFps);
   const setShowFps = useSessionStore((state) => state.setShowFps);
+  const isPaused = useSessionStore((state) => state.isPaused);
+  const setIsPaused = useSessionStore((state) => state.setIsPaused);
   const debugOverlayEnabled = useSessionStore((state) => state.debugOverlayEnabled);
   const setDebugOverlayEnabled = useSessionStore((state) => state.setDebugOverlayEnabled);
+  const physicsDebugEnabled = useSessionStore((state) => state.physicsDebugEnabled);
+  const setPhysicsDebugEnabled = useSessionStore((state) => state.setPhysicsDebugEnabled);
   const cockpitDebugOverrides = useSessionStore((state) => state.cockpitDebugOverrides);
   const setCockpitDebugOverrides = useSessionStore((state) => state.setCockpitDebugOverrides);
+  const telemetry = useSessionStore((state) => state.telemetry);
+  const triggerVehicleReset = useSessionStore((state) => state.triggerVehicleReset);
 
   const graphicsQuality = useSettingsStore((state) => state.graphicsQuality);
-  const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
   const setCockpitFov = useSettingsStore((state) => state.setCockpitFov);
+  const transmissionMode = useSettingsStore((state) => state.transmissionMode);
+  const setTransmissionMode = useSettingsStore((state) => state.setTransmissionMode);
+  const absEnabled = useSettingsStore((state) => state.absEnabled);
+  const setAbsEnabled = useSettingsStore((state) => state.setAbsEnabled);
+  const tcEnabled = useSettingsStore((state) => state.tcEnabled);
+  const setTcEnabled = useSettingsStore((state) => state.setTcEnabled);
 
   const [fps, setFps] = useState<number>(0);
   const trackLengthMeters = useMemo(() => Math.round(buildTrackData(TRACK_CONFIG).totalLength), []);
 
   useEffect(() => {
-    if (!showFps) return;
+    if (!showFps && !physicsDebugEnabled) return;
     let frameCount = 0;
     let lastReport = performance.now();
     let rafId = 0;
@@ -65,13 +103,27 @@ export function TestSessionPage() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [showFps]);
+  }, [showFps, physicsDebugEnabled]);
 
   const activeOverrides = cockpitDebugOverrides ?? {
     eyeHeightOffset: 0,
     eyeLongitudinalOffset: 0,
     pitchDeg: VEHICLE_CONFIG.mounts.cockpitCameraPitchDeg,
   };
+
+  const gearLabel =
+    telemetry == null
+      ? '1'
+      : telemetry.gear === -1
+        ? 'R'
+        : telemetry.gear === 0
+          ? 'N'
+          : String(telemetry.gear);
+
+  const rpmFrac = telemetry
+    ? Math.max(0, Math.min(1, (telemetry.rpm - 6500) / (12800 - 6500)))
+    : 0;
+  const litLeds = Math.round(rpmFrac * SHIFT_LEDS.length);
 
   return (
     <div className="test-session">
@@ -121,12 +173,30 @@ export function TestSessionPage() {
           </Button>
           <Button
             className="test-session__tool-btn"
+            variant={physicsDebugEnabled ? 'primary' : 'secondary'}
+            size="md"
+            icon={<Gauge size={14} />}
+            onClick={() => setPhysicsDebugEnabled(!physicsDebugEnabled)}
+          >
+            Telemetry
+          </Button>
+          <Button
+            className="test-session__tool-btn"
             variant={debugOverlayEnabled ? 'primary' : 'secondary'}
             size="md"
             icon={<Bug size={14} />}
             onClick={() => setDebugOverlayEnabled(!debugOverlayEnabled)}
           >
-            Debug
+            Mounts
+          </Button>
+          <Button
+            className="test-session__tool-btn"
+            variant={isPaused ? 'primary' : 'secondary'}
+            size="md"
+            icon={isPaused ? <Play size={14} /> : <Pause size={14} />}
+            onClick={() => setIsPaused(!isPaused)}
+          >
+            {isPaused ? 'Resume' : 'Pause'}
           </Button>
           <Button
             className="test-session__tool-btn"
@@ -144,7 +214,7 @@ export function TestSessionPage() {
             icon={<ArrowLeft size={14} />}
             onClick={() => navigate(ROUTES.MENU)}
           >
-            Return to Menu
+            Menu
           </Button>
         </nav>
       </header>
@@ -228,26 +298,159 @@ export function TestSessionPage() {
               onChange={(e) => setCockpitFov(Number(e.target.value))}
             />
           </label>
+        </aside>
+      )}
 
-          <div className="test-session__debug-legend">
-            <div>Origin: Yellow | Forward (-Z): Green</div>
-            <div>Eye/Ray: Cyan | SW Pivot: Magenta</div>
-            <div>Axles: Orange | Halo Mounts: Lime</div>
+      {physicsDebugEnabled && telemetry && (
+        <aside className="test-session__physics-drawer" aria-label="Physics Debug Panel">
+          <div className="test-session__debug-header">
+            <span>PHYSICS TELEMETRY ({fps} FPS)</span>
+          </div>
+          <div className="test-session__physics-grid">
+            <div>Downforce: {Math.round(telemetry.downforceN)} N</div>
+            <div>Drag: {Math.round(telemetry.dragN)} N</div>
+            <div>Lat G: {telemetry.lateralG.toFixed(2)} g</div>
+            <div>Long G: {telemetry.longitudinalG.toFixed(2)} g</div>
+            <div>Surface: {telemetry.surface.toUpperCase()}</div>
+            <div>Pitch/Roll: {(telemetry.pitchRad * 57.3).toFixed(1)}° / {(telemetry.rollRad * 57.3).toFixed(1)}°</div>
+          </div>
+          <div className="test-session__wheel-table">
+            {(['fl', 'fr', 'rl', 'rr'] as const).map((id) => {
+              const w = telemetry.wheels[id];
+              return (
+                <div key={id} className="test-session__wheel-row">
+                  <span className="test-session__wheel-id">{id.toUpperCase()}</span>
+                  <span>{w.surface}</span>
+                  <span>{Math.round(w.normalLoadN)}N</span>
+                  <span>comp {(w.compressionMeters * 1000).toFixed(0)}mm</span>
+                  <span>slip {w.slipRatio.toFixed(2)}</span>
+                  <span>{(w.slipAngleRad * 57.3).toFixed(1)}°</span>
+                  <span>{w.locked ? 'LOCK' : w.spinning ? 'SPIN' : 'OK'}</span>
+                </div>
+              );
+            })}
           </div>
         </aside>
+      )}
+
+      {isPaused && (
+        <div className="test-session__pause-overlay" role="dialog" aria-label="Simulation Paused">
+          <div className="test-session__pause-card">
+            <h2>SIMULATION PAUSED</h2>
+            <p>W/S: Throttle/Brake • A/D: Steer • Q/E: Shift • R: Reset • C: Camera</p>
+            <div className="test-session__pause-actions">
+              <Button variant="primary" size="md" onClick={() => setIsPaused(false)}>
+                Resume Driving
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  triggerVehicleReset();
+                  setIsPaused(false);
+                }}
+              >
+                Reset Car to Grid (R)
+              </Button>
+              <Button variant="secondary" size="md" onClick={() => navigate(ROUTES.SETTINGS)}>
+                Settings
+              </Button>
+              <Button variant="secondary" size="md" onClick={() => navigate(ROUTES.MENU)}>
+                Return to Menu
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       <footer className="test-session__hud-bottom">
         <div className="test-session__readout">
           <Layers size={14} />
-          <span>QUALITY: {QUALITY_PRESETS[graphicsQuality].label.toUpperCase()}</span>
+          <span>{QUALITY_PRESETS[graphicsQuality].label.toUpperCase()}</span>
           <span className="test-session__divider">|</span>
-          <span>SHADOWS: {shadowsEnabled ? 'ON' : 'OFF'}</span>
+          <span>VFOV {cockpitFov}°</span>
           <span className="test-session__divider">|</span>
-          <span>VFOV: {cockpitFov}°</span>
+          <button
+            type="button"
+            className="test-session__assist-btn"
+            onClick={() => setTransmissionMode(transmissionMode === 'auto' ? 'manual' : 'auto')}
+          >
+            {transmissionMode.toUpperCase()}
+          </button>
+          <button
+            type="button"
+            className={`test-session__assist-btn ${absEnabled ? 'is-on' : ''}`}
+            onClick={() => setAbsEnabled(!absEnabled)}
+          >
+            ABS
+          </button>
+          <button
+            type="button"
+            className={`test-session__assist-btn ${tcEnabled ? 'is-on' : ''}`}
+            onClick={() => setTcEnabled(!tcEnabled)}
+          >
+            TC
+          </button>
+          <button
+            type="button"
+            className="test-session__assist-btn"
+            onClick={triggerVehicleReset}
+            title="Reset vehicle to starting grid (R)"
+          >
+            RESET
+          </button>
         </div>
-        <div className="test-session__notice">
-          STATIC CIRCUIT &amp; CHASSIS INSPECTION — DRIVING PHYSICS SCHEDULED FOR LATER MILESTONES
+
+        {/* Live Driving Telemetry Cluster */}
+        <div className="test-session__telemetry">
+          <div className="test-session__leds" aria-label="Shift indicator LEDs">
+            {SHIFT_LEDS.map((color, idx) => (
+              <span
+                key={idx}
+                className="test-session__led"
+                style={{
+                  backgroundColor: idx < litLeds ? color : 'rgba(255,255,255,0.12)',
+                  boxShadow: idx < litLeds ? `0 0 6px ${color}` : 'none',
+                }}
+              />
+            ))}
+          </div>
+          <div className="test-session__telemetry-main">
+            <div className="test-session__gear">{gearLabel}</div>
+            <div className="test-session__speed-block">
+              <div className="test-session__speed">{Math.round(telemetry?.speedKmh ?? 0)}</div>
+              <div className="test-session__unit">KM/H • {Math.round(telemetry?.rpm ?? 3800)} RPM</div>
+            </div>
+            <div className="test-session__pedals">
+              <div className="test-session__pedal-row">
+                <span>THR</span>
+                <div className="test-session__bar-track">
+                  <div
+                    className="test-session__bar-fill test-session__bar-fill--throttle"
+                    style={{ width: `${Math.round((telemetry?.throttle ?? 0) * 100)}%` }}
+                  />
+                </div>
+              </div>
+              <div className="test-session__pedal-row">
+                <span>BRK</span>
+                <div className="test-session__bar-track">
+                  <div
+                    className="test-session__bar-fill test-session__bar-fill--brake"
+                    style={{ width: `${Math.round((telemetry?.brake ?? 0) * 100)}%` }}
+                  />
+                </div>
+              </div>
+              <div className="test-session__pedal-row">
+                <span>STR</span>
+                <div className="test-session__bar-track test-session__bar-track--steer">
+                  <div
+                    className="test-session__steer-thumb"
+                    style={{ left: `${50 - (telemetry?.steer ?? 0) * 45}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </footer>
     </div>

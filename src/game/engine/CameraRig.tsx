@@ -1,67 +1,63 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { OrbitControls } from '@react-three/drei';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { GAME_CONFIG } from '@/data/gameConfig';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
-import { getWorldCockpitMount } from '@/game/vehicle/VehicleMounts';
-import { useSessionStore } from '@/store/useSessionStore';
+import { getLocalCockpitMount } from '@/game/vehicle/VehicleMounts';
+import { liveVehiclePose, useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 /**
- * Synchronizes the R3F PerspectiveCamera with user vertical FOV and inspection camera mode.
- * Supports full circuit overview, trackside views, static cockpit mount,
- * and interactive OrbitControls exclusively in Car Inspection mode.
+ * Synchronizes the R3F PerspectiveCamera with user vertical FOV, inspection cameras,
+ * dynamic cockpit camera (G-force movement + vibration), and damped chase camera.
  */
 export function CameraRig() {
   const { camera } = useThree();
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
   const cameraPreset = useSettingsStore((state) => state.cameraPreset);
+  const cameraVibration = useSettingsStore((state) => state.cameraVibration);
   const inspectionCamera = useSessionStore((state) => state.inspectionCamera);
   const setInspectionCamera = useSessionStore((state) => state.setInspectionCamera);
   const cockpitDebugOverrides = useSessionStore((state) => state.cockpitDebugOverrides);
   const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
 
+  const orbitRef = useRef<OrbitControlsImpl>(null);
+  const chasePosRef = useRef(new THREE.Vector3());
+  const chaseLookRef = useRef(new THREE.Vector3());
+  const chaseInitializedRef = useRef(false);
+
+  // Reusable scratch vectors to avoid per-frame allocations
+  const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
+  const scratchEuler = useMemo(() => new THREE.Euler(0, 0, 0, 'YXZ'), []);
+  const scratchOrigin = useMemo(() => new THREE.Vector3(), []);
+  const scratchPos = useMemo(() => new THREE.Vector3(), []);
+  const scratchTarget = useMemo(() => new THREE.Vector3(), []);
+
   useEffect(() => {
     setInspectionCamera(cameraPreset);
   }, [cameraPreset, setInspectionCamera]);
 
-  const carInspectionTarget = useMemo(() => {
-    const [x, y, z] = trackData.carSpawn.position;
-    return [x, y + 0.48, z] as [number, number, number];
-  }, [trackData.carSpawn.position]);
-
   useEffect(() => {
-    if (inspectionCamera === 'cockpit') {
-      const { position, target } = getWorldCockpitMount(
-        trackData.carSpawn.position,
-        trackData.carSpawn.rotationY,
-        cockpitDebugOverrides,
-      );
-      camera.position.copy(position);
-      camera.lookAt(target);
-    } else if (inspectionCamera === 'car-inspection') {
-      const { position, rotationY } = trackData.carSpawn;
-      const mount = GAME_CONFIG.cameraMounts['car-inspection'];
-      const carOrigin = new THREE.Vector3(...position);
-      const yawQuat = new THREE.Quaternion().setFromAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        rotationY,
-      );
-      const worldPos = new THREE.Vector3(...mount.position)
-        .applyQuaternion(yawQuat)
-        .add(carOrigin);
-      const worldTarget = new THREE.Vector3(...mount.target)
-        .applyQuaternion(yawQuat)
-        .add(carOrigin);
-
-      camera.position.copy(worldPos);
-      camera.lookAt(worldTarget);
+    if (inspectionCamera !== 'cockpit' && inspectionCamera !== 'chase') {
+      if (inspectionCamera === 'car-inspection') {
+        const [px, py, pz] = liveVehiclePose.position;
+        const mount = GAME_CONFIG.cameraMounts['car-inspection'];
+        scratchOrigin.set(px, py, pz);
+        scratchQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), liveVehiclePose.yaw);
+        camera.position.set(...mount.position).applyQuaternion(scratchQuat).add(scratchOrigin);
+        camera.lookAt(
+          scratchTarget.set(...mount.target).applyQuaternion(scratchQuat).add(scratchOrigin),
+        );
+      } else {
+        const mount = GAME_CONFIG.cameraMounts[inspectionCamera];
+        camera.position.set(...mount.position);
+        camera.lookAt(scratchTarget.set(...mount.target));
+      }
     } else {
-      const mount = GAME_CONFIG.cameraMounts[inspectionCamera];
-      camera.position.set(...mount.position);
-      camera.lookAt(new THREE.Vector3(...mount.target));
+      chaseInitializedRef.current = false;
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
@@ -71,18 +67,74 @@ export function CameraRig() {
           ? 8
           : inspectionCamera === 'cockpit'
             ? 0.08
-            : inspectionCamera === 'car-inspection'
-              ? 0.15
+            : inspectionCamera === 'car-inspection' || inspectionCamera === 'chase'
+              ? 0.12
               : 0.35;
-      camera.far = 3200;
+      camera.far = 2600;
       camera.updateProjectionMatrix();
     }
-  }, [camera, cockpitFov, inspectionCamera, trackData, cockpitDebugOverrides]);
+  }, [camera, cockpitFov, inspectionCamera, trackData, scratchOrigin, scratchQuat, scratchTarget]);
+
+  useFrame((state, delta) => {
+    const [px, py, pz] = liveVehiclePose.position;
+    scratchOrigin.set(px, py, pz);
+
+    if (inspectionCamera === 'cockpit') {
+      const local = getLocalCockpitMount(cockpitDebugOverrides);
+
+      // Subtle G-force head movement (clamped to prevent clipping into halo/wheel)
+      const gSurge = THREE.MathUtils.clamp(-liveVehiclePose.longitudinalG * 0.012, -0.02, 0.025);
+      const gSway = THREE.MathUtils.clamp(-liveVehiclePose.lateralG * 0.016, -0.03, 0.03);
+      const speedFrac = Math.min(1, liveVehiclePose.speedMs / 80);
+      const t = state.clock.elapsedTime;
+      const vibAmp = cameraVibration * speedFrac * 0.0025;
+      const vibX = Math.sin(t * 43) * vibAmp;
+      const vibY = Math.cos(t * 59) * vibAmp;
+
+      scratchEuler.set(liveVehiclePose.pitchRad, liveVehiclePose.yaw, liveVehiclePose.rollRad, 'YXZ');
+      scratchQuat.setFromEuler(scratchEuler);
+
+      scratchPos
+        .set(local.position.x + gSway + vibX, local.position.y + vibY, local.position.z + gSurge)
+        .applyQuaternion(scratchQuat)
+        .add(scratchOrigin);
+
+      scratchTarget
+        .set(local.target.x + gSway * 2, local.target.y + vibY * 2, local.target.z)
+        .applyQuaternion(scratchQuat)
+        .add(scratchOrigin);
+
+      camera.position.copy(scratchPos);
+      camera.lookAt(scratchTarget);
+    } else if (inspectionCamera === 'chase') {
+      scratchQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), liveVehiclePose.yaw);
+      const chaseMount = GAME_CONFIG.cameraMounts.chase;
+
+      scratchPos.set(...chaseMount.position).applyQuaternion(scratchQuat).add(scratchOrigin);
+      scratchTarget.set(...chaseMount.target).applyQuaternion(scratchQuat).add(scratchOrigin);
+
+      if (!chaseInitializedRef.current) {
+        chasePosRef.current.copy(scratchPos);
+        chaseLookRef.current.copy(scratchTarget);
+        chaseInitializedRef.current = true;
+      } else {
+        const smooth = 1 - Math.exp(-10 * delta);
+        chasePosRef.current.lerp(scratchPos, smooth);
+        chaseLookRef.current.lerp(scratchTarget, smooth);
+      }
+
+      camera.position.copy(chasePosRef.current);
+      camera.lookAt(chaseLookRef.current);
+    } else if (inspectionCamera === 'car-inspection' && orbitRef.current) {
+      orbitRef.current.target.set(px, py + 0.48, pz);
+      orbitRef.current.update();
+    }
+  });
 
   if (inspectionCamera === 'car-inspection') {
     return (
       <OrbitControls
-        target={carInspectionTarget}
+        ref={orbitRef}
         enablePan={false}
         minDistance={2.8}
         maxDistance={16}

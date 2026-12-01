@@ -5,6 +5,7 @@ import {
   GAME_CONFIG,
   GraphicsQuality,
 } from '@/data/gameConfig';
+import type { TransmissionMode } from '@/game/physics/types';
 
 export interface SettingsState {
   graphicsQuality: GraphicsQuality;
@@ -12,11 +13,21 @@ export interface SettingsState {
   cockpitFov: number;
   showGrid: boolean;
   cameraPreset: CameraPreset;
+  transmissionMode: TransmissionMode;
+  absEnabled: boolean;
+  tcEnabled: boolean;
+  steeringSensitivity: number;
+  cameraVibration: number;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCockpitFov: (fov: number) => void;
   setShowGrid: (show: boolean) => void;
   setCameraPreset: (preset: CameraPreset) => void;
+  setTransmissionMode: (mode: TransmissionMode) => void;
+  setAbsEnabled: (enabled: boolean) => void;
+  setTcEnabled: (enabled: boolean) => void;
+  setSteeringSensitivity: (sensitivity: number) => void;
+  setCameraVibration: (vibration: number) => void;
   resetDefaults: () => void;
 }
 
@@ -26,6 +37,11 @@ const DEFAULT_SETTINGS = {
   cockpitFov: GAME_CONFIG.defaultFov,
   showGrid: true,
   cameraPreset: 'overview' as CameraPreset,
+  transmissionMode: 'auto' as TransmissionMode,
+  absEnabled: true,
+  tcEnabled: true,
+  steeringSensitivity: 1.0,
+  cameraVibration: 0.5,
 };
 
 export const useSettingsStore = create<SettingsState>()(
@@ -43,6 +59,13 @@ export const useSettingsStore = create<SettingsState>()(
         }),
       setShowGrid: (showGrid) => set({ showGrid }),
       setCameraPreset: (cameraPreset) => set({ cameraPreset }),
+      setTransmissionMode: (transmissionMode) => set({ transmissionMode }),
+      setAbsEnabled: (absEnabled) => set({ absEnabled }),
+      setTcEnabled: (tcEnabled) => set({ tcEnabled }),
+      setSteeringSensitivity: (steeringSensitivity) =>
+        set({ steeringSensitivity: Math.max(0.4, Math.min(2.0, steeringSensitivity)) }),
+      setCameraVibration: (cameraVibration) =>
+        set({ cameraVibration: Math.max(0, Math.min(1, cameraVibration)) }),
       resetDefaults: () => set(DEFAULT_SETTINGS),
     }),
     {

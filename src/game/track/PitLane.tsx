@@ -85,19 +85,31 @@ export function PitLane({ trackData }: PitLaneProps) {
           roughness={0.86}
           metalness={0.08}
           polygonOffset
-          polygonOffsetFactor={-3}
-          polygonOffsetUnits={-3}
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
         />
       </mesh>
 
       {/* Pit lane white & yellow speed-limit markings */}
-      <mesh position={[0, 0.15, pitZ + width / 2 - 0.35]}>
-        <boxGeometry args={[pitStraightLength, 0.01, 0.2]} />
-        <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+      <mesh position={[0, 0.132, pitZ + width / 2 - 0.35]}>
+        <boxGeometry args={[pitStraightLength, 0.008, 0.2]} />
+        <meshStandardMaterial
+          color="#f8fafc"
+          roughness={0.5}
+          polygonOffset
+          polygonOffsetFactor={-3}
+          polygonOffsetUnits={-3}
+        />
       </mesh>
-      <mesh position={[0, 0.15, pitZ - width / 2 + 0.35]}>
-        <boxGeometry args={[pitStraightLength, 0.01, 0.2]} />
-        <meshStandardMaterial color="#facc15" roughness={0.5} />
+      <mesh position={[0, 0.132, pitZ - width / 2 + 0.35]}>
+        <boxGeometry args={[pitStraightLength, 0.008, 0.2]} />
+        <meshStandardMaterial
+          color="#facc15"
+          roughness={0.5}
+          polygonOffset
+          polygonOffsetFactor={-3}
+          polygonOffsetUnits={-3}
+        />
       </mesh>
 
       {/* Pit wall separating main straight and pit lane */}
@@ -169,17 +181,35 @@ export function PitLane({ trackData }: PitLaneProps) {
                 <meshStandardMaterial color={teamColor} roughness={0.4} />
               </mesh>
               {/* Pit box white floor marking in front of garage */}
-              <mesh position={[0, 0.15, 26]}>
-                <boxGeometry args={[12, 0.01, 0.25]} />
-                <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+              <mesh position={[0, 0.132, 26]}>
+                <boxGeometry args={[12, 0.008, 0.25]} />
+                <meshStandardMaterial
+                  color="#f8fafc"
+                  roughness={0.5}
+                  polygonOffset
+                  polygonOffsetFactor={-3}
+                  polygonOffsetUnits={-3}
+                />
               </mesh>
-              <mesh position={[-6, 0.15, 23.5]}>
-                <boxGeometry args={[0.25, 0.01, 5.2]} />
-                <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+              <mesh position={[-6, 0.132, 23.5]}>
+                <boxGeometry args={[0.25, 0.008, 5.2]} />
+                <meshStandardMaterial
+                  color="#f8fafc"
+                  roughness={0.5}
+                  polygonOffset
+                  polygonOffsetFactor={-3}
+                  polygonOffsetUnits={-3}
+                />
               </mesh>
-              <mesh position={[6, 0.15, 23.5]}>
-                <boxGeometry args={[0.25, 0.01, 5.2]} />
-                <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+              <mesh position={[6, 0.132, 23.5]}>
+                <boxGeometry args={[0.25, 0.008, 5.2]} />
+                <meshStandardMaterial
+                  color="#f8fafc"
+                  roughness={0.5}
+                  polygonOffset
+                  polygonOffsetFactor={-3}
+                  polygonOffsetUnits={-3}
+                />
               </mesh>
             </group>
           );

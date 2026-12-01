@@ -6,6 +6,7 @@ export type InspectionCameraMode =
   | 'hairpin'
   | 'pit-lane'
   | 'cockpit'
+  | 'chase'
   | 'car-inspection';
 
 export interface QualityPresetConfig {
@@ -47,6 +48,10 @@ export const GAME_CONFIG = {
     cockpit: {
       position: [0, 0.69, 0.16] as [number, number, number],
       target: [0, -0.25, -17.84] as [number, number, number],
+    },
+    chase: {
+      position: [0, 1.85, 5.4] as [number, number, number],
+      target: [0, 0.75, -8.0] as [number, number, number],
     },
     'car-inspection': {
       position: [-3.8, 1.75, -4.4] as [number, number, number],
