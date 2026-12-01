@@ -55,6 +55,12 @@ export const Track = memo(function Track() {
   const absEnabled = useSettingsStore((s) => s.absEnabled);
   const tcEnabled = useSettingsStore((s) => s.tcEnabled);
   const steeringSensitivity = useSettingsStore((s) => s.steeringSensitivity);
+  const assistPreset = useSettingsStore((s) => s.assistPreset);
+  const steeringAssist = useSettingsStore((s) => s.steeringAssist);
+  const brakingAssist = useSettingsStore((s) => s.brakingAssist);
+  const throttleAssist = useSettingsStore((s) => s.throttleAssist);
+  const assistStrength = useSettingsStore((s) => s.assistStrength);
+  const assistManualOverride = useSettingsStore((s) => s.assistManualOverride);
 
   const physics = useMemo(() => new VehiclePhysicsEngine(trackData), [trackData]);
   const inputManager = useMemo(() => new InputManager(), []);
@@ -73,6 +79,25 @@ export const Track = memo(function Track() {
   useEffect(() => {
     physics.setAssists(absEnabled, tcEnabled);
   }, [physics, absEnabled, tcEnabled]);
+
+  useEffect(() => {
+    physics.setDrivingAssistSettings({
+      preset: assistPreset,
+      steering: steeringAssist,
+      braking: brakingAssist,
+      throttle: throttleAssist,
+      correctionStrength: assistStrength,
+      manualOverride: assistManualOverride,
+    });
+  }, [
+    physics,
+    assistPreset,
+    steeringAssist,
+    brakingAssist,
+    throttleAssist,
+    assistStrength,
+    assistManualOverride,
+  ]);
 
   useEffect(() => {
     inputManager.setSteeringSensitivity(steeringSensitivity);

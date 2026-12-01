@@ -16,11 +16,40 @@ function fmtVec(v: [number, number, number]): string {
   return `[${v[0].toFixed(2)}, ${v[1].toFixed(2)}, ${v[2].toFixed(2)}]`;
 }
 
+function fmtLapTime(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(sec) || sec <= 0) {
+    return '—:—.———';
+  }
+  const mins = Math.floor(sec / 60);
+  const rem = sec - mins * 60;
+  const whole = Math.floor(rem);
+  const ms = Math.round((rem - whole) * 1000);
+  const wholeStr = String(whole).padStart(2, '0');
+  const msStr = String(ms === 1000 ? 999 : ms).padStart(3, '0');
+  return `${mins}:${wholeStr}.${msStr}`;
+}
+
+function fmtDelta(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(sec)) {
+    return '—.———';
+  }
+  const sign = sec >= 0 ? '+' : '-';
+  return `${sign}${Math.abs(sec).toFixed(3)}`;
+}
+
+function fmtSectorTime(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(sec) || sec <= 0) {
+    return '—';
+  }
+  return sec.toFixed(2);
+}
+
 /**
- * Top-right EA F1-inspired timing panel (prepared for future lap/sector timing;
- * displays honest unavailable states with zero fabricated lap times).
+ * Top-right EA F1-inspired timing panel with live lap/sector timing,
+ * delta against personal best, and track-limits invalidation.
  */
 export function TimingPanel() {
+  const telemetry = useSessionStore((s) => s.telemetry);
   const hudVisible = useSettingsStore((s) => s.hudVisible);
   const timingPanelVisible = useSettingsStore((s) => s.timingPanelVisible);
   const hudScale = useSettingsStore((s) => s.hudScale);
@@ -28,6 +57,23 @@ export function TimingPanel() {
   const developerMode = useSettingsStore((s) => s.developerMode);
 
   if (!hudVisible || !timingPanelVisible || developerMode) return null;
+
+  const timing = telemetry?.lapTiming;
+  const lapLabel =
+    timing == null || timing.lapNumber === 0 ? 'OUT LAP' : `LAP ${timing.lapNumber}`;
+  const currentTimeStr =
+    timing && timing.lapNumber >= 1
+      ? fmtLapTime(timing.currentLapTimeSec)
+      : '—:—.———';
+  const prevTimeStr = fmtLapTime(timing?.previousLapTimeSec);
+  const bestTimeStr = fmtLapTime(timing?.bestLapTimeSec);
+  const deltaStr = fmtDelta(timing?.liveDeltaSec);
+  const deltaClass =
+    timing?.liveDeltaSec == null
+      ? ''
+      : timing.liveDeltaSec <= 0
+        ? 'f1-timing__subval--faster'
+        : 'f1-timing__subval--slower';
 
   return (
     <aside
@@ -39,28 +85,45 @@ export function TimingPanel() {
       }}
       aria-label="Timing Information"
     >
+      <div className="f1-timing__badge-row">
+        <span>{lapLabel}</span>
+        {timing?.currentLapInvalid && (
+          <span className="f1-timing__invalid">INVALID LAP</span>
+        )}
+      </div>
       <div className="f1-timing__row f1-timing__row--primary">
         <span className="f1-timing__label">CURRENT</span>
-        <span className="f1-timing__value">—:—.———</span>
+        <span className="f1-timing__value">{currentTimeStr}</span>
       </div>
       <div className="f1-timing__subgrid">
         <div>
           <span className="f1-timing__sublabel">PREV</span>
-          <span className="f1-timing__subval">—:—.———</span>
+          <span className="f1-timing__subval">{prevTimeStr}</span>
         </div>
         <div>
           <span className="f1-timing__sublabel">BEST</span>
-          <span className="f1-timing__subval">—:—.———</span>
+          <span className="f1-timing__subval">{bestTimeStr}</span>
         </div>
         <div>
           <span className="f1-timing__sublabel">DELTA</span>
-          <span className="f1-timing__subval">—.———</span>
+          <span className={`f1-timing__subval ${deltaClass}`}>{deltaStr}</span>
         </div>
       </div>
       <div className="f1-timing__sectors" aria-label="Sector indicators">
-        <span className="f1-timing__sector">S1 —</span>
-        <span className="f1-timing__sector">S2 —</span>
-        <span className="f1-timing__sector">S3 —</span>
+        {([0, 1, 2] as const).map((idx) => {
+          const sec = timing?.sectors[idx];
+          const isActive = timing != null && timing.lapNumber >= 1 && timing.currentSector === idx + 1;
+          const colorCls =
+            sec && sec.color !== 'none' ? `f1-timing__sector--${sec.color}` : '';
+          return (
+            <span
+              key={idx}
+              className={`f1-timing__sector ${colorCls} ${isActive ? 'is-active' : ''}`}
+            >
+              S{idx + 1} {fmtSectorTime(sec?.timeSec)}
+            </span>
+          );
+        })}
       </div>
     </aside>
   );
@@ -80,6 +143,11 @@ export function DrivingTelemetryCluster() {
   const transmissionMode = useSettingsStore((s) => s.transmissionMode);
   const absEnabled = useSettingsStore((s) => s.absEnabled);
   const tcEnabled = useSettingsStore((s) => s.tcEnabled);
+  const assistHudIndicators = useSettingsStore((s) => s.assistHudIndicators);
+  const assistPreset = useSettingsStore((s) => s.assistPreset);
+  const steeringAssist = useSettingsStore((s) => s.steeringAssist);
+  const brakingAssist = useSettingsStore((s) => s.brakingAssist);
+  const throttleAssist = useSettingsStore((s) => s.throttleAssist);
 
   const isDrivingCamera = inspectionCamera === 'chase' || inspectionCamera === 'cockpit';
   if (!hudVisible || !speedometerVisible || !isDrivingCamera) return null;
@@ -213,8 +281,46 @@ export function DrivingTelemetryCluster() {
           >
             TC
           </span>
-          {!isCompact && <span className="f1-cluster__tag is-future">ERS —</span>}
-          {!isCompact && <span className="f1-cluster__tag is-future">DRS —</span>}
+          {assistHudIndicators && (
+            <>
+              <span
+                className={`f1-cluster__tag ${steeringAssist !== 'off' ? 'is-on' : ''} ${
+                  telemetry?.assist?.steeringActive ? 'is-intervening' : ''
+                }`}
+                title={`Steering Assist: ${steeringAssist.toUpperCase()}`}
+              >
+                STR
+              </span>
+              <span
+                className={`f1-cluster__tag ${brakingAssist !== 'off' ? 'is-on' : ''} ${
+                  telemetry?.assist?.brakingActive ? 'is-intervening' : ''
+                }`}
+                title={`Braking Assist: ${brakingAssist.toUpperCase()}`}
+              >
+                BRK
+              </span>
+              <span
+                className={`f1-cluster__tag ${throttleAssist !== 'off' ? 'is-on' : ''} ${
+                  telemetry?.assist?.throttleActive ? 'is-intervening' : ''
+                }`}
+                title={`Throttle Assist: ${throttleAssist.toUpperCase()}`}
+              >
+                THR
+              </span>
+            </>
+          )}
+          {!isCompact && assistHudIndicators && (
+            <span className="f1-cluster__tag is-on">
+              {assistPreset.toUpperCase()}
+              {telemetry?.assist ? ` · ${Math.round(telemetry.assist.targetSpeedKmh)}` : ''}
+            </span>
+          )}
+          {!isCompact && !assistHudIndicators && (
+            <span className="f1-cluster__tag is-future">ERS —</span>
+          )}
+          {!isCompact && !assistHudIndicators && (
+            <span className="f1-cluster__tag is-future">DRS —</span>
+          )}
         </div>
       </div>
     </div>
@@ -283,6 +389,36 @@ export function PhysicsDebugDrawer({ fps }: { fps: number }) {
         <div>RL Mode: {racingLineMode.toUpperCase()} ({racingLine.samples.length} segs)</div>
         <div>RL Elev/Rec: 0.18m / {(nearestSample.targetSpeedMs * 3.6).toFixed(0)} km/h</div>
         <div>RL Guidance: {guidanceLabels[guidanceIdx]}</div>
+        {telemetry.assist && (
+          <>
+            <div>
+              Assist: {telemetry.assist.preset.toUpperCase()} (
+              {telemetry.assist.steeringActive ||
+              telemetry.assist.brakingActive ||
+              telemetry.assist.throttleActive
+                ? 'ACTIVE'
+                : 'IDLE'}
+              )
+            </div>
+            <div>
+              Assist CTE / HE: {telemetry.assist.crossTrackErrorM.toFixed(2)}m /{' '}
+              {(telemetry.assist.headingErrorRad * 57.3).toFixed(1)}°
+            </div>
+            <div>
+              Assist Tgt / LA: {telemetry.assist.targetSpeedKmh.toFixed(0)} km/h /{' '}
+              {telemetry.assist.lookAheadDistanceM.toFixed(1)}m
+            </div>
+            <div>
+              Assist Steer P/A/F: {telemetry.assist.playerSteer.toFixed(2)} /{' '}
+              {telemetry.assist.assistSteer.toFixed(2)} /{' '}
+              {telemetry.assist.finalSteer.toFixed(2)}
+            </div>
+            <div>
+              Assist Brk / ThrLim: {(telemetry.assist.autoBrake * 100).toFixed(0)}% /{' '}
+              {(telemetry.assist.throttleLimit * 100).toFixed(0)}%
+            </div>
+          </>
+        )}
       </div>
       <div className="test-session__wheel-table">
         {(['fl', 'fr', 'rl', 'rr'] as const).map((id) => {

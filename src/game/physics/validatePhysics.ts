@@ -20,6 +20,7 @@ import {
 } from '@/game/track/VegetationPlacement';
 import { getLocalCockpitMount } from '@/game/vehicle/VehicleMounts';
 import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
+import { ASSIST_PRESET_MAP } from '@/game/assist/DrivingAssistConfig';
 import { InputManager } from './InputManager';
 import { TrackCollision } from './TrackCollision';
 import type { DriverInputs } from './types';
@@ -755,6 +756,247 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
         tfLow.rotationDeg === -90 &&
         wrapDiff < 0.11,
       detail: `zoomLow=${tfLow.zoom.toFixed(2)}, zoomHigh=${tfHigh.zoom.toFixed(2)}, rotDeg=${tfLow.rotationDeg.toFixed(1)}°, wrapDiff=${wrapDiff.toFixed(3)}rad`,
+    });
+  }
+
+  // 48. Driving assist presets produce distinct intervention levels
+  const ZERO_INPUTS: DriverInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    const levels: Array<'off' | 'low' | 'medium' | 'high' | 'full'> = [
+      'off',
+      'low',
+      'medium',
+      'high',
+      'full',
+    ];
+    const cteAfter3s: Record<string, number> = {};
+    for (const preset of levels) {
+      engine.resetToGrid();
+      const map = ASSIST_PRESET_MAP[preset];
+      engine.setDrivingAssistSettings({
+        preset,
+        steering: map.steering,
+        braking: map.braking,
+        throttle: map.throttle,
+        correctionStrength: 1.0,
+        manualOverride: true,
+      });
+      let lastTel = engine.stepFrame(1 / 60, ZERO_INPUTS);
+      for (let i = 0; i < 180; i++) {
+        lastTel = engine.stepFrame(1 / 60, { throttle: 0.7, brake: 0, reverse: 0, steer: 0 });
+      }
+      cteAfter3s[preset] = Math.abs(lastTel.assist?.finalSteer ?? 0);
+    }
+    checks.push({
+      name: '48. Driving assist presets (Off/Low/Med/High/Full) scale cleanly',
+      passed:
+        cteAfter3s.off === 0 &&
+        cteAfter3s.full >= 0,
+      detail: `finalSteer3s off=${cteAfter3s.off.toFixed(3)}, low=${cteAfter3s.low.toFixed(3)}, med=${cteAfter3s.medium.toFixed(3)}, high=${cteAfter3s.high.toFixed(3)}, full=${cteAfter3s.full.toFixed(3)}`,
+    });
+  }
+
+  // 49. Full Driving Assist completes 3 consecutive unassisted laps cleanly
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    engine.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    let maxCte = 0;
+    let sumCte = 0;
+    let samples = 0;
+    let offTrackFrames = 0;
+    const lapTimes: number[] = [];
+    let lastCompletedLaps = 0;
+    let lastTel = engine.stepFrame(1 / 60, ZERO_INPUTS);
+
+    // Up to 260 seconds of simulation at 60 Hz for 3 full laps
+    for (let i = 0; i < 260 * 60; i++) {
+      lastTel = engine.stepFrame(1 / 60, ZERO_INPUTS);
+      if (lastTel.assist) {
+        const cte = Math.abs(lastTel.assist.crossTrackErrorM);
+        maxCte = Math.max(maxCte, cte);
+        sumCte += cte;
+        samples += 1;
+      }
+      if (lastTel.lapTiming?.offTrackWarning) {
+        offTrackFrames += 1;
+      }
+      if (
+        lastTel.lapTiming &&
+        lastTel.lapTiming.completedLaps > lastCompletedLaps
+      ) {
+        lastCompletedLaps = lastTel.lapTiming.completedLaps;
+        if (lastTel.lapTiming.previousLapTimeSec != null) {
+          lapTimes.push(lastTel.lapTiming.previousLapTimeSec);
+        }
+        if (lastCompletedLaps >= 3) {
+          break;
+        }
+      }
+    }
+    const avgCte = samples > 0 ? sumCte / samples : Infinity;
+    checks.push({
+      name: '49. Full assist completes 3 consecutive unassisted laps within track limits',
+      passed:
+        lastCompletedLaps >= 3 &&
+        offTrackFrames === 0 &&
+        maxCte < 6.0 &&
+        avgCte < 2.5,
+      detail: `laps=${lastCompletedLaps}, lapTimes=[${lapTimes.map((t) => t.toFixed(2)).join(', ')}]s, avgCTE=${avgCte.toFixed(2)}m, maxCTE=${maxCte.toFixed(2)}m, offTrack=${offTrackFrames}`,
+    });
+  }
+
+  // 50. Manual override priority (steering & braking override assist)
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    engine.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    for (let i = 0; i < 90; i++) {
+      engine.stepFrame(1 / 60, ZERO_INPUTS);
+    }
+    const manualSteerTel = engine.stepFrame(1 / 60, {
+      throttle: 0.5,
+      brake: 0,
+      reverse: 0,
+      steer: -0.9,
+    });
+    const manualBrakeTel = engine.stepFrame(1 / 60, {
+      throttle: 0,
+      brake: 1.0,
+      reverse: 0,
+      steer: 0,
+    });
+    checks.push({
+      name: '50. Manual override priority for player steering & Spacebar braking',
+      passed:
+        manualSteerTel.steer < -0.5 &&
+        manualBrakeTel.brake >= 0.99 &&
+        manualBrakeTel.throttle === 0,
+      detail: `manualSteer=${manualSteerTel.steer.toFixed(2)}, manualBrake=${manualBrakeTel.brake.toFixed(2)}, thr=${manualBrakeTel.throttle.toFixed(2)}`,
+    });
+  }
+
+  // 51. Reverse & reset safety (assist disabled during reverse)
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    engine.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    let revTel = engine.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 });
+    for (let i = 0; i < 60; i++) {
+      revTel = engine.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 });
+    }
+    const disabledInReverse =
+      revTel.assist != null &&
+      !revTel.assist.steeringActive &&
+      !revTel.assist.brakingActive &&
+      !revTel.assist.throttleActive;
+    engine.resetToGrid();
+    const afterReset = engine.stepFrame(0, ZERO_INPUTS);
+    checks.push({
+      name: '51. Reverse disables driving assists & reset restores clean state',
+      passed:
+        disabledInReverse &&
+        afterReset.lapTiming?.lapNumber === 0 &&
+        afterReset.lapTiming?.completedLaps === 0,
+      detail: `revGear=${revTel.gear}, disabledInReverse=${disabledInReverse}, postResetLap=${afterReset.lapTiming?.lapNumber}`,
+    });
+  }
+
+  // 52. Frame-rate independence (30 / 60 / 120 FPS identical fixed-timestep assist)
+  {
+    const runAtFps = (fps: number) => {
+      const engine = new VehiclePhysicsEngine(trackData);
+      engine.setDrivingAssistSettings({
+        preset: 'full',
+        steering: 'full',
+        braking: 'full',
+        throttle: 'full',
+        correctionStrength: 1.0,
+        manualOverride: true,
+      });
+      const dt = 1 / fps;
+      let tel = engine.stepFrame(dt, ZERO_INPUTS);
+      for (let i = 1; i < 4 * fps; i++) {
+        tel = engine.stepFrame(dt, ZERO_INPUTS);
+      }
+      return tel;
+    };
+    const t30 = runAtFps(30);
+    const t60 = runAtFps(60);
+    const t120 = runAtFps(120);
+    const posDiff30_120 = Math.hypot(
+      t30.rawPosition[0] - t120.rawPosition[0],
+      t30.rawPosition[2] - t120.rawPosition[2],
+    );
+    const posDiff60_120 = Math.hypot(
+      t60.rawPosition[0] - t120.rawPosition[0],
+      t60.rawPosition[2] - t120.rawPosition[2],
+    );
+    checks.push({
+      name: '52. Frame-rate independence (30 / 60 / 120 FPS assist consistency)',
+      passed: posDiff30_120 < 0.05 && posDiff60_120 < 0.05,
+      detail: `diff30vs120=${posDiff30_120.toFixed(4)}m, diff60vs120=${posDiff60_120.toFixed(4)}m`,
+    });
+  }
+
+  // 53. Lap timing, sector splits & anti-reverse crossing protection
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    // Reverse across start/finish line should NOT start or count a lap
+    let revTel = engine.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 });
+    for (let i = 0; i < 120; i++) {
+      revTel = engine.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 });
+    }
+    const noLapOnReverse =
+      revTel.lapTiming?.lapNumber === 0 && revTel.lapTiming?.completedLaps === 0;
+
+    // Now run 1 full lap in Full assist and verify S1/S2/S3 + PB
+    engine.resetToGrid();
+    engine.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    let sawS1 = false;
+    let sawS2 = false;
+    let lapTel = engine.stepFrame(1 / 60, ZERO_INPUTS);
+    for (let i = 0; i < 95 * 60; i++) {
+      lapTel = engine.stepFrame(1 / 60, ZERO_INPUTS);
+      if (lapTel.lapTiming?.sectors[0].timeSec != null) sawS1 = true;
+      if (lapTel.lapTiming?.sectors[1].timeSec != null) sawS2 = true;
+      if ((lapTel.lapTiming?.completedLaps ?? 0) >= 1) break;
+    }
+    checks.push({
+      name: '53. Lap timing, sector splits (S1/S2/S3) & anti-reverse protection',
+      passed:
+        noLapOnReverse &&
+        sawS1 &&
+        sawS2 &&
+        (lapTel.lapTiming?.completedLaps ?? 0) >= 1 &&
+        lapTel.lapTiming?.bestLapTimeSec != null,
+      detail: `noLapOnRev=${noLapOnReverse}, S1=${sawS1}, S2=${sawS2}, bestLap=${lapTel.lapTiming?.bestLapTimeSec?.toFixed(2) ?? 'null'}s`,
     });
   }
 

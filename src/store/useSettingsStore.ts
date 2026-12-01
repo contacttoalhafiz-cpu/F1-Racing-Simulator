@@ -6,6 +6,11 @@ import {
   GraphicsQuality,
 } from '@/data/gameConfig';
 import type { TransmissionMode } from '@/game/physics/types';
+import {
+  ASSIST_PRESET_MAP,
+  type AssistLevel,
+  type AssistPreset,
+} from '@/game/assist/DrivingAssistConfig';
 
 export type RacingLineMode = 'full' | 'corners' | 'off';
 export type MinimapMode = 'dynamic' | 'full' | 'off';
@@ -42,6 +47,13 @@ export interface SettingsState {
   tcEnabled: boolean;
   steeringSensitivity: number;
   cameraVibration: number;
+  assistPreset: AssistPreset;
+  steeringAssist: AssistLevel;
+  brakingAssist: AssistLevel;
+  throttleAssist: AssistLevel;
+  assistStrength: number;
+  assistManualOverride: boolean;
+  assistHudIndicators: boolean;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCockpitFov: (fov: number) => void;
@@ -72,6 +84,14 @@ export interface SettingsState {
   setTcEnabled: (enabled: boolean) => void;
   setSteeringSensitivity: (sensitivity: number) => void;
   setCameraVibration: (vibration: number) => void;
+  setAssistPreset: (preset: AssistLevel) => void;
+  setSteeringAssist: (level: AssistLevel) => void;
+  setBrakingAssist: (level: AssistLevel) => void;
+  setThrottleAssist: (level: AssistLevel) => void;
+  setAssistStrength: (strength: number) => void;
+  setAssistManualOverride: (enabled: boolean) => void;
+  setAssistHudIndicators: (enabled: boolean) => void;
+  resetAssistDefaults: () => void;
   resetMinimapDefaults: () => void;
   resetHudDefaults: () => void;
   resetDefaults: () => void;
@@ -101,6 +121,16 @@ const DEFAULT_HUD_SETTINGS = {
   developerMode: false,
 };
 
+const DEFAULT_ASSIST_STORE_SETTINGS = {
+  assistPreset: 'medium' as AssistPreset,
+  steeringAssist: ASSIST_PRESET_MAP.medium.steering,
+  brakingAssist: ASSIST_PRESET_MAP.medium.braking,
+  throttleAssist: ASSIST_PRESET_MAP.medium.throttle,
+  assistStrength: 1.0,
+  assistManualOverride: true,
+  assistHudIndicators: true,
+};
+
 const DEFAULT_SETTINGS = {
   graphicsQuality: 'high' as GraphicsQuality,
   shadowsEnabled: true,
@@ -109,6 +139,7 @@ const DEFAULT_SETTINGS = {
   chaseFixedDistance: true,
   cockpitHeadMovement: false,
   ...DEFAULT_HUD_SETTINGS,
+  ...DEFAULT_ASSIST_STORE_SETTINGS,
   showGrid: true,
   cameraPreset: 'overview' as CameraPreset,
   transmissionMode: 'auto' as TransmissionMode,
@@ -176,12 +207,37 @@ export const useSettingsStore = create<SettingsState>()(
         set({ steeringSensitivity: Math.max(0.4, Math.min(2.0, steeringSensitivity)) }),
       setCameraVibration: (cameraVibration) =>
         set({ cameraVibration: Math.max(0, Math.min(1, cameraVibration)) }),
+      setAssistPreset: (preset) =>
+        set({
+          assistPreset: preset,
+          steeringAssist: ASSIST_PRESET_MAP[preset].steering,
+          brakingAssist: ASSIST_PRESET_MAP[preset].braking,
+          throttleAssist: ASSIST_PRESET_MAP[preset].throttle,
+        }),
+      setSteeringAssist: (steeringAssist) =>
+        set({ steeringAssist, assistPreset: 'custom' }),
+      setBrakingAssist: (brakingAssist) =>
+        set({ brakingAssist, assistPreset: 'custom' }),
+      setThrottleAssist: (throttleAssist) =>
+        set({ throttleAssist, assistPreset: 'custom' }),
+      setAssistStrength: (assistStrength) =>
+        set({ assistStrength: Math.max(0, Math.min(1, assistStrength)) }),
+      setAssistManualOverride: (assistManualOverride) => set({ assistManualOverride }),
+      setAssistHudIndicators: (assistHudIndicators) => set({ assistHudIndicators }),
+      resetAssistDefaults: () => set(DEFAULT_ASSIST_STORE_SETTINGS),
       resetMinimapDefaults: () => set(DEFAULT_MINIMAP_SETTINGS),
       resetHudDefaults: () => set(DEFAULT_HUD_SETTINGS),
       resetDefaults: () => set(DEFAULT_SETTINGS),
     }),
     {
       name: 'f1-sim-settings-v2',
+      version: 2,
+      merge: (persistedState, currentState) => ({
+        ...currentState,
+        ...(typeof persistedState === 'object' && persistedState !== null
+          ? (persistedState as Partial<SettingsState>)
+          : {}),
+      }),
     },
   ),
 );

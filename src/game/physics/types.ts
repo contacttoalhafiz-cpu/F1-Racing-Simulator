@@ -1,4 +1,6 @@
 import type { TrackSurfaceType } from '@/game/track/types';
+import type { AssistTelemetry } from '@/game/assist/DrivingAssistConfig';
+import type { LapTimingTelemetry } from '@/game/race/types';
 
 export type TransmissionMode = 'auto' | 'manual';
 
@@ -89,5 +91,7 @@ export interface VehicleTelemetryState {
   accumulator: number;
   alpha: number;
   wheels: Record<'fl' | 'fr' | 'rl' | 'rr', WheelPhysicsState>;
+  assist?: AssistTelemetry;
+  lapTiming?: LapTimingTelemetry;
 }
 

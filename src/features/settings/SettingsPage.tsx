@@ -15,6 +15,7 @@ import {
   type RacingLineMode,
   useSettingsStore,
 } from '@/store/useSettingsStore';
+import type { AssistLevel } from '@/game/assist/DrivingAssistConfig';
 import './SettingsPage.css';
 
 const QUALITY_OPTIONS: GraphicsQuality[] = ['low', 'medium', 'high'];
@@ -38,6 +39,14 @@ const MINIMAP_MODE_OPTIONS: Array<{ value: MinimapMode; label: string }> = [
 const MINIMAP_ORIENTATION_OPTIONS: Array<{ value: MinimapOrientation; label: string }> = [
   { value: 'heading-up', label: 'Heading Up' },
   { value: 'fixed', label: 'Fixed' },
+];
+
+const ASSIST_LEVEL_OPTIONS: Array<{ value: AssistLevel; label: string }> = [
+  { value: 'off', label: 'Off' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Med' },
+  { value: 'high', label: 'High' },
+  { value: 'full', label: 'Full' },
 ];
 
 /**
@@ -71,6 +80,15 @@ export function SettingsPage() {
     developerMode,
     showGrid,
     cameraPreset,
+    absEnabled,
+    tcEnabled,
+    assistPreset,
+    steeringAssist,
+    brakingAssist,
+    throttleAssist,
+    assistStrength,
+    assistManualOverride,
+    assistHudIndicators,
     setGraphicsQuality,
     setShadowsEnabled,
     setCockpitFov,
@@ -95,6 +113,16 @@ export function SettingsPage() {
     setDeveloperMode,
     setShowGrid,
     setCameraPreset,
+    setAbsEnabled,
+    setTcEnabled,
+    setAssistPreset,
+    setSteeringAssist,
+    setBrakingAssist,
+    setThrottleAssist,
+    setAssistStrength,
+    setAssistManualOverride,
+    setAssistHudIndicators,
+    resetAssistDefaults,
     resetMinimapDefaults,
     resetHudDefaults,
     resetDefaults,
@@ -588,6 +616,196 @@ export function SettingsPage() {
                 onClick={resetHudDefaults}
               >
                 Reset HUD Defaults
+              </Button>
+            </div>
+          </Panel>
+
+          <Panel
+            title="Driving Assists"
+            subtitle="Configure racing-line steering, braking and throttle assistance"
+          >
+            <div className="settings-list">
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Assist Preset {assistPreset === 'custom' ? '(Custom)' : ''}
+                  </div>
+                  <div className="settings-row__hint">
+                    Quickly configure Steering, Braking &amp; Throttle assists
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {ASSIST_LEVEL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        assistPreset === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setAssistPreset(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Steering Assist</div>
+                  <div className="settings-row__hint">
+                    Smoothly guides the car along the optimal racing line
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {ASSIST_LEVEL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        steeringAssist === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setSteeringAssist(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Braking Assist</div>
+                  <div className="settings-row__hint">
+                    Applies progressive braking into upcoming corner zones
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {ASSIST_LEVEL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        brakingAssist === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setBrakingAssist(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Throttle Assist</div>
+                  <div className="settings-row__hint">
+                    Modulates acceleration out of corners (Full auto-drives on straights)
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {ASSIST_LEVEL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        throttleAssist === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setThrottleAssist(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Correction Strength ({Math.round(assistStrength * 100)}%)
+                  </div>
+                  <div className="settings-row__hint">
+                    Scale overall assist intervention intensity
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={assistStrength}
+                  onChange={(e) => setAssistStrength(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Manual Override Priority</div>
+                  <div className="settings-row__hint">
+                    Player steering, braking &amp; reverse always take priority
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={assistManualOverride}
+                    onChange={(e) => setAssistManualOverride(e.target.checked)}
+                  />
+                  <span>{assistManualOverride ? 'Enabled' : 'Disabled'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Assist HUD Indicators</div>
+                  <div className="settings-row__hint">
+                    Show live STR / BRK / THR indicators on the driving HUD
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={assistHudIndicators}
+                    onChange={(e) => setAssistHudIndicators(e.target.checked)}
+                  />
+                  <span>{assistHudIndicators ? 'Visible' : 'Hidden'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">ABS &amp; Traction Control</div>
+                  <div className="settings-row__hint">
+                    Electronic wheel-lock and wheelspin prevention
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${absEnabled ? 'is-active' : ''}`}
+                    onClick={() => setAbsEnabled(!absEnabled)}
+                  >
+                    ABS {absEnabled ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${tcEnabled ? 'is-active' : ''}`}
+                    onClick={() => setTcEnabled(!tcEnabled)}
+                  >
+                    TC {tcEnabled ? 'On' : 'Off'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="settings-page__footer">
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={16} />}
+                onClick={resetAssistDefaults}
+              >
+                Reset Driving Assists
               </Button>
             </div>
           </Panel>

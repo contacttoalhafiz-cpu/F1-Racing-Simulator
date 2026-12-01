@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import type { BuiltTrackData } from '@/game/track/TrackBuilder';
+import { buildRacingLine } from '@/game/track/RacingLineBuilder';
+import { DrivingAssistController } from '@/game/assist/DrivingAssistController';
+import {
+  ASSIST_PRESET_MAP,
+  type AssistTelemetry,
+  type DrivingAssistSettings,
+} from '@/game/assist/DrivingAssistConfig';
+import { LapTimingManager } from '@/game/race/LapTimingManager';
 import { VEHICLE_CONFIG } from '@/game/vehicle/VehicleConfig';
 import { TrackCollision } from './TrackCollision';
 import type {
@@ -73,6 +81,10 @@ export class VehiclePhysicsEngine {
   // Per-wheel state
   private wheels: Record<WheelId, WheelPhysicsState>;
   private lastInputs: DriverInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
+  private lastEffectiveInputs: DriverInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
+  private assistController: DrivingAssistController;
+  private lapTiming: LapTimingManager;
+  private lastAssistTelemetry?: AssistTelemetry;
   private accumulator = 0;
   private physicsTick = 0;
   private lastSubsteps = 0;
@@ -92,6 +104,17 @@ export class VehiclePhysicsEngine {
     this.trackData = trackData;
     this.params = params;
     this.collision = new TrackCollision(trackData);
+    const racingLine = buildRacingLine(trackData);
+    this.assistController = new DrivingAssistController(racingLine);
+    this.assistController.setSettings({
+      preset: 'off',
+      steering: ASSIST_PRESET_MAP.off.steering,
+      braking: ASSIST_PRESET_MAP.off.braking,
+      throttle: ASSIST_PRESET_MAP.off.throttle,
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    this.lapTiming = new LapTimingManager(trackData, 'av-01', 'off');
     this.wheels = this.createInitialWheels();
     this.resetToGrid();
   }
@@ -148,7 +171,16 @@ export class VehiclePhysicsEngine {
     this.physicsTick = 0;
     this.lastSubsteps = 0;
     this.lastYawTorqueNm = 0;
+    this.lastEffectiveInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
+    this.lastAssistTelemetry = undefined;
+    this.assistController?.reset();
+    this.lapTiming?.resetSession();
     this.wheels = this.createInitialWheels();
+  }
+
+  public setDrivingAssistSettings(settings: DrivingAssistSettings): void {
+    this.assistController.setSettings(settings);
+    this.lapTiming.setContext('av-01', settings.preset);
   }
 
   public setTransmissionMode(mode: TransmissionMode): void {
@@ -245,6 +277,19 @@ export class VehiclePhysicsEngine {
     if (this.shiftCooldown > 0) {
       this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
     }
+
+    const assisted = this.assistController.process(
+      dt,
+      this.posX,
+      this.posZ,
+      this.yaw,
+      this.getSpeedMs(),
+      this.gear,
+      inputs,
+    );
+    inputs = assisted.inputs;
+    this.lastEffectiveInputs = assisted.inputs;
+    this.lastAssistTelemetry = assisted.telemetry;
 
     const p = this.params;
     const sinY = Math.sin(this.yaw);
@@ -578,6 +623,16 @@ export class VehiclePhysicsEngine {
     const targetRoll = THREE.MathUtils.clamp((-this.latAccel / GRAVITY) * 0.022, -0.055, 0.055);
     this.pitchRad += (targetPitch - this.pitchRad) * Math.min(1, 14 * dt);
     this.rollRad += (targetRoll - this.rollRad) * Math.min(1, 14 * dt);
+
+    this.lapTiming.step(
+      dt,
+      this.posX,
+      this.posY,
+      this.posZ,
+      this.velX,
+      this.velZ,
+      WHEEL_IDS.map((id) => this.wheels[id]),
+    );
   }
 
   private buildTelemetry(alpha: number): VehicleTelemetryState {
@@ -613,9 +668,9 @@ export class VehiclePhysicsEngine {
       speedKmh: speedMs * 3.6,
       rpm: this.rpm,
       gear: this.gear,
-      throttle: this.lastInputs.throttle,
-      brake: this.lastInputs.brake,
-      steer: this.lastInputs.steer,
+      throttle: this.lastEffectiveInputs.throttle,
+      brake: this.lastEffectiveInputs.brake,
+      steer: this.lastEffectiveInputs.steer,
       pitchRad: interpPitch,
       rollRad: interpRoll,
       downforceN: this.lastDownforceN,
@@ -632,6 +687,8 @@ export class VehiclePhysicsEngine {
       accumulator: this.accumulator,
       alpha,
       wheels: this.wheels,
+      assist: this.lastAssistTelemetry,
+      lapTiming: this.lapTiming.getTelemetry(),
     };
   }
 }
