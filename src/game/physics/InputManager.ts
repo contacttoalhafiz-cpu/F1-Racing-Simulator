@@ -8,9 +8,18 @@ export interface InputCallbacks {
   onPauseToggle?: () => void;
 }
 
+const GAMEPAD_DEADZONE = 0.15;
+
+function applyDeadzone(raw: number, deadzone = GAMEPAD_DEADZONE): number {
+  const abs = Math.abs(raw);
+  if (abs <= deadzone) return 0;
+  return Math.sign(raw) * ((abs - deadzone) / (1 - deadzone));
+}
+
 /**
- * Keyboard + Gamepad input controller with progressive steering,
- * speed-sensitive steering limits, smoothing, and focus-loss safety.
+ * Keyboard + Gamepad input controller with progressive steering buildup,
+ * automatic return-to-centre, gamepad dead zones, and focus-loss safety.
+ * Speed-dependent physical steering angle limits are applied inside VehiclePhysicsEngine.
  */
 export class InputManager {
   private keys = new Set<string>();
@@ -19,7 +28,8 @@ export class InputManager {
 
   private smoothedThrottle = 0;
   private smoothedBrake = 0;
-  private smoothedSteer = 0;
+  private keyboardSteer = 0;
+  private outputSteer = 0;
 
   private prevGamepadButtons: boolean[] = [];
 
@@ -34,6 +44,10 @@ export class InputManager {
 
   public setSteeringSensitivity(sensitivity: number): void {
     this.steeringSensitivity = Math.max(0.4, Math.min(2.0, sensitivity));
+  }
+
+  public getSteeringSensitivity(): number {
+    return this.steeringSensitivity;
   }
 
   public attach(): () => void {
@@ -60,7 +74,8 @@ export class InputManager {
       this.keys.clear();
       this.smoothedThrottle = 0;
       this.smoothedBrake = 0;
-      this.smoothedSteer = 0;
+      this.keyboardSteer = 0;
+      this.outputSteer = 0;
     };
 
     const onVisibility = () => {
@@ -80,21 +95,50 @@ export class InputManager {
     };
   }
 
-  public sample(dt: number, speedMs: number): DriverInputs {
+  public reset(): void {
+    this.smoothedThrottle = 0;
+    this.smoothedBrake = 0;
+    this.keyboardSteer = 0;
+    this.outputSteer = 0;
+  }
+
+  public sample(dt: number): DriverInputs {
+    const clampedDt = Math.min(0.05, Math.max(0, dt));
+
     let targetThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
     let targetBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
-    let targetSteer = left - right; // +1 = steer left (+Y yaw), -1 = steer right (-Y yaw)
+    const kbTarget = left - right; // +1 = left, -1 = right
 
-    // Gamepad polling (standard mapping)
-    const gamepads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    // Progressive keyboard steering buildup & faster return-to-centre
+    if (kbTarget !== 0) {
+      const buildRate = 3.4 * this.steeringSensitivity * clampedDt;
+      if (Math.sign(kbTarget) !== Math.sign(this.keyboardSteer) && this.keyboardSteer !== 0) {
+        // Counter-steering crosses centre faster
+        this.keyboardSteer += Math.sign(kbTarget) * buildRate * 1.8;
+      } else {
+        this.keyboardSteer += kbTarget * buildRate;
+      }
+      this.keyboardSteer = Math.max(-1, Math.min(1, this.keyboardSteer));
+    } else {
+      const returnStep = 6.2 * clampedDt;
+      if (Math.abs(this.keyboardSteer) <= returnStep) {
+        this.keyboardSteer = 0;
+      } else {
+        this.keyboardSteer -= Math.sign(this.keyboardSteer) * returnStep;
+      }
+    }
+
+    // Separate analog gamepad handling with strict dead zone
+    let gamepadSteer = 0;
+    const gamepads =
+      typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = gamepads?.[0];
     if (gp) {
-      const axisSteer = Math.abs(gp.axes[0] ?? 0) > 0.08 ? -(gp.axes[0] ?? 0) : 0;
-      const rt = gp.buttons[7]?.value ?? 0;
-      const lt = gp.buttons[6]?.value ?? 0;
-      if (Math.abs(axisSteer) > Math.abs(targetSteer)) targetSteer = axisSteer;
+      gamepadSteer = -applyDeadzone(gp.axes[0] ?? 0);
+      const rt = applyDeadzone(gp.buttons[7]?.value ?? 0, 0.05);
+      const lt = applyDeadzone(gp.buttons[6]?.value ?? 0, 0.05);
       if (rt > targetThrottle) targetThrottle = rt;
       if (lt > targetBrake) targetBrake = lt;
 
@@ -106,28 +150,24 @@ export class InputManager {
       this.prevGamepadButtons[4] = lb;
     }
 
-    // Speed-sensitive steering limit (reduces max lock smoothly at high speed)
-    const speedFactor = Math.max(0.28, 1 - Math.min(1, speedMs / 85) * 0.68);
-    targetSteer *= speedFactor * Math.min(1.25, this.steeringSensitivity);
-    targetSteer = Math.max(-1, Math.min(1, targetSteer));
+    const rawSteer =
+      Math.abs(gamepadSteer) > Math.abs(this.keyboardSteer) ? gamepadSteer : this.keyboardSteer;
 
-    // Progressive smoothing rates
-    const pedalRate = 12 * dt;
-    const steerRate = (targetSteer === 0 ? 11 : 6.5 * this.steeringSensitivity) * dt;
+    const pedalRate = Math.min(1, 12 * clampedDt);
+    const steerSmooth = Math.min(1, 18 * clampedDt);
 
-    this.smoothedThrottle += (targetThrottle - this.smoothedThrottle) * Math.min(1, pedalRate);
-    this.smoothedBrake += (targetBrake - this.smoothedBrake) * Math.min(1, pedalRate);
-    this.smoothedSteer += (targetSteer - this.smoothedSteer) * Math.min(1, steerRate);
+    this.smoothedThrottle += (targetThrottle - this.smoothedThrottle) * pedalRate;
+    this.smoothedBrake += (targetBrake - this.smoothedBrake) * pedalRate;
+    this.outputSteer += (rawSteer - this.outputSteer) * steerSmooth;
 
-    if (Math.abs(this.smoothedThrottle) < 0.005) this.smoothedThrottle = 0;
-    if (Math.abs(this.smoothedBrake) < 0.005) this.smoothedBrake = 0;
-    if (Math.abs(this.smoothedSteer) < 0.003) this.smoothedSteer = 0;
+    if (targetThrottle === 0 && this.smoothedThrottle < 0.004) this.smoothedThrottle = 0;
+    if (targetBrake === 0 && this.smoothedBrake < 0.004) this.smoothedBrake = 0;
+    if (rawSteer === 0 && Math.abs(this.outputSteer) < 0.003) this.outputSteer = 0;
 
     return {
       throttle: this.smoothedThrottle,
       brake: this.smoothedBrake,
-      steer: this.smoothedSteer,
+      steer: Math.max(-1, Math.min(1, this.outputSteer)),
     };
   }
 }
-

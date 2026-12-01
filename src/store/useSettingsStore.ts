@@ -11,6 +11,10 @@ export interface SettingsState {
   graphicsQuality: GraphicsQuality;
   shadowsEnabled: boolean;
   cockpitFov: number;
+  chaseFov: number;
+  cockpitHeadMovement: boolean;
+  hudVisible: boolean;
+  hudScale: number;
   showGrid: boolean;
   cameraPreset: CameraPreset;
   transmissionMode: TransmissionMode;
@@ -21,6 +25,10 @@ export interface SettingsState {
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCockpitFov: (fov: number) => void;
+  setChaseFov: (fov: number) => void;
+  setCockpitHeadMovement: (enabled: boolean) => void;
+  setHudVisible: (visible: boolean) => void;
+  setHudScale: (scale: number) => void;
   setShowGrid: (show: boolean) => void;
   setCameraPreset: (preset: CameraPreset) => void;
   setTransmissionMode: (mode: TransmissionMode) => void;
@@ -35,13 +43,17 @@ const DEFAULT_SETTINGS = {
   graphicsQuality: 'high' as GraphicsQuality,
   shadowsEnabled: true,
   cockpitFov: GAME_CONFIG.defaultFov,
+  chaseFov: GAME_CONFIG.defaultChaseFov,
+  cockpitHeadMovement: false,
+  hudVisible: true,
+  hudScale: 1.0,
   showGrid: true,
   cameraPreset: 'overview' as CameraPreset,
   transmissionMode: 'auto' as TransmissionMode,
   absEnabled: true,
   tcEnabled: true,
   steeringSensitivity: 1.0,
-  cameraVibration: 0.5,
+  cameraVibration: 0.25,
 };
 
 export const useSettingsStore = create<SettingsState>()(
@@ -57,6 +69,16 @@ export const useSettingsStore = create<SettingsState>()(
             Math.max(GAME_CONFIG.minFov, cockpitFov),
           ),
         }),
+      setChaseFov: (chaseFov) =>
+        set({
+          chaseFov: Math.min(
+            GAME_CONFIG.maxFov,
+            Math.max(GAME_CONFIG.minFov, chaseFov),
+          ),
+        }),
+      setCockpitHeadMovement: (cockpitHeadMovement) => set({ cockpitHeadMovement }),
+      setHudVisible: (hudVisible) => set({ hudVisible }),
+      setHudScale: (hudScale) => set({ hudScale: Math.max(0.75, Math.min(1.25, hudScale)) }),
       setShowGrid: (showGrid) => set({ showGrid }),
       setCameraPreset: (cameraPreset) => set({ cameraPreset }),
       setTransmissionMode: (transmissionMode) => set({ transmissionMode }),
@@ -69,7 +91,7 @@ export const useSettingsStore = create<SettingsState>()(
       resetDefaults: () => set(DEFAULT_SETTINGS),
     }),
     {
-      name: 'f1-sim-settings-v1',
+      name: 'f1-sim-settings-v2',
     },
   ),
 );

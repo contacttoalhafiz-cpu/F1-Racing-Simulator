@@ -136,7 +136,7 @@ export class TrackCollision {
     const wallZ = TRACK_CONFIG.pitLane.mainStraightZ - TRACK_CONFIG.mainStraightWidth / 2 - 4.5;
     if (Math.abs(worldX) < 250 && Math.abs(worldZ - wallZ) < 0.35 + carRadius) {
       const sign = worldZ >= wallZ ? 1 : -1;
-      const pen = 0.35 + carRadius - Math.abs(worldZ - wallZ);
+      const pen = 0.35 + carRadius - Math.abs(worldZ - wallZ) + 0.005;
       return {
         collided: true,
         pushX: 0,
@@ -151,7 +151,7 @@ export class TrackCollision {
       return {
         collided: true,
         pushX: 0,
-        pushZ: 265 + carRadius - worldZ,
+        pushZ: 265 + carRadius - worldZ + 0.005,
         normalX: 0,
         normalZ: 1,
       };
@@ -168,7 +168,7 @@ export class TrackCollision {
     if (!inPitOpening && Math.abs(nearest.lateralOffset) > maxLat) {
       const norm = this.trackData.getNormalAtDistance(nearest.distance);
       const sign = Math.sign(nearest.lateralOffset);
-      const penetration = Math.abs(nearest.lateralOffset) - maxLat;
+      const penetration = Math.abs(nearest.lateralOffset) - maxLat + 0.005;
       return {
         collided: true,
         pushX: -norm.x * sign * penetration,

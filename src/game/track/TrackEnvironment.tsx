@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { TRACK_CONFIG } from './TrackConfig';
@@ -59,29 +59,32 @@ export function TrackEnvironment() {
   const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
   const grassTexture = useMemo(() => createGrassTexture(), []);
 
+  const skyMeshRef = useRef<THREE.Mesh>(null);
+
   const skyMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
+        depthTest: false,
+        fog: false,
         uniforms: {
           topColor: { value: new THREE.Color(ZENITH_COLOR) },
           bottomColor: { value: new THREE.Color(HORIZON_COLOR) },
         },
         vertexShader: `
-          varying vec3 vWorldPos;
+          varying vec3 vLocalDir;
           void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
+            vLocalDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `,
         fragmentShader: `
           uniform vec3 topColor;
           uniform vec3 bottomColor;
-          varying vec3 vWorldPos;
+          varying vec3 vLocalDir;
           void main() {
-            float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+            float h = clamp(vLocalDir.y, 0.0, 1.0);
             vec3 col = mix(bottomColor, topColor, pow(h, 0.55));
             gl_FragColor = vec4(col, 1.0);
           }
@@ -89,6 +92,12 @@ export function TrackEnvironment() {
       }),
     [],
   );
+
+  useFrame(({ camera }) => {
+    if (skyMeshRef.current) {
+      skyMeshRef.current.position.copy(camera.position);
+    }
+  });
 
   // Attach background & fog directly to THREE.Scene (not a child Group)
   useEffect(() => {
@@ -145,9 +154,9 @@ export function TrackEnvironment() {
 
   return (
     <group name="track-environment">
-      {/* Lightweight gradient sky dome */}
-      <mesh material={skyMaterial} renderOrder={-1}>
-        <sphereGeometry args={[2800, 24, 16]} />
+      {/* Camera-centered continuous gradient sky dome (immune to far-plane clipping) */}
+      <mesh ref={skyMeshRef} material={skyMaterial} renderOrder={-1000} frustumCulled={false}>
+        <sphereGeometry args={[1800, 48, 32]} />
       </mesh>
 
       {/* Horizon-extending grass terrain */}

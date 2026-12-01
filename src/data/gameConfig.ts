@@ -22,10 +22,13 @@ export const GAME_CONFIG = {
   version: '0.1.0-alpha',
   milestone: 'Task 1.2B // Circuit Realism & Scale',
   sceneBackground: '#0f1218',
-  /** Vertical FOV in degrees (Three.js PerspectiveCamera uses vertical FOV). */
-  defaultFov: 65,
-  minFov: 50,
-  maxFov: 90,
+  /** Vertical FOV defaults in degrees (Three.js PerspectiveCamera uses vertical FOV). */
+  defaultFov: 45,
+  defaultChaseFov: 50,
+  carInspectionFov: 55,
+  trackInspectionFov: 60,
+  minFov: 35,
+  maxFov: 75,
   cameraNear: 0.25,
   cameraFar: 4500,
   cameraMounts: {
@@ -50,8 +53,8 @@ export const GAME_CONFIG = {
       target: [0, -0.25, -17.84] as [number, number, number],
     },
     chase: {
-      position: [0, 1.85, 5.4] as [number, number, number],
-      target: [0, 0.75, -8.0] as [number, number, number],
+      position: [0, 1.95, 5.5] as [number, number, number],
+      target: [0, 0.72, -6.5] as [number, number, number],
     },
     'car-inspection': {
       position: [-3.8, 1.75, -4.4] as [number, number, number],

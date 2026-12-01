@@ -65,15 +65,19 @@ export function Track() {
   useEffect(() => {
     if (resetSignal > 0) {
       physics.resetToGrid();
+      inputManager.reset();
     }
-  }, [physics, resetSignal]);
+  }, [physics, inputManager, resetSignal]);
 
   // Attach keyboard/gamepad listeners
   useEffect(() => {
     inputManager.setCallbacks({
       onUpshift: () => physics.upshift(),
       onDownshift: () => physics.downshift(),
-      onReset: () => physics.resetToGrid(),
+      onReset: () => {
+        physics.resetToGrid();
+        inputManager.reset();
+      },
       onCameraCycle: () => {
         const current = useSessionStore.getState().inspectionCamera;
         const idx = CAMERA_CYCLE_ORDER.indexOf(current);
@@ -102,7 +106,7 @@ export function Track() {
   useFrame((_, delta) => {
     if (isPaused) return;
 
-    const inputs = inputManager.sample(delta, physics.getSpeedMs());
+    const inputs = inputManager.sample(delta);
     const state = physics.stepFrame(delta, inputs);
 
     // Update shared pose for CameraRig (zero React re-renders)

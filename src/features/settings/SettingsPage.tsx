@@ -28,11 +28,19 @@ export function SettingsPage() {
     graphicsQuality,
     shadowsEnabled,
     cockpitFov,
+    chaseFov,
+    cockpitHeadMovement,
+    hudVisible,
+    hudScale,
     showGrid,
     cameraPreset,
     setGraphicsQuality,
     setShadowsEnabled,
     setCockpitFov,
+    setChaseFov,
+    setCockpitHeadMovement,
+    setHudVisible,
+    setHudScale,
     setShowGrid,
     setCameraPreset,
     resetDefaults,
@@ -160,10 +168,10 @@ export function SettingsPage() {
               <div className="settings-row">
                 <div>
                   <div className="settings-row__label">
-                    Perspective FOV ({cockpitFov}°)
+                    Cockpit Vertical FOV ({cockpitFov}°)
                   </div>
                   <div className="settings-row__hint">
-                    Range: {GAME_CONFIG.minFov}° – {GAME_CONFIG.maxFov}°
+                    Default: {GAME_CONFIG.defaultFov}° (Range: {GAME_CONFIG.minFov}° – {GAME_CONFIG.maxFov}°)
                   </div>
                 </div>
                 <input
@@ -175,6 +183,68 @@ export function SettingsPage() {
                   value={cockpitFov}
                   onChange={(e) => setCockpitFov(Number(e.target.value))}
                 />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Chase Vertical FOV ({chaseFov}°)
+                  </div>
+                  <div className="settings-row__hint">
+                    Default: {GAME_CONFIG.defaultChaseFov}° (Range: {GAME_CONFIG.minFov}° – {GAME_CONFIG.maxFov}°)
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={GAME_CONFIG.minFov}
+                  max={GAME_CONFIG.maxFov}
+                  step={1}
+                  value={chaseFov}
+                  onChange={(e) => setChaseFov(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Cockpit Head Movement</div>
+                  <div className="settings-row__hint">
+                    Optional G-force head sway (disabled by default for fixed eye mount)
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={cockpitHeadMovement}
+                    onChange={(e) => setCockpitHeadMovement(e.target.checked)}
+                  />
+                  <span>{cockpitHeadMovement ? 'Enabled' : 'Fixed'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Driving HUD</div>
+                  <div className="settings-row__hint">
+                    Toggle driving telemetry overlay and scale ({Math.round(hudScale * 100)}%)
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${hudVisible ? 'is-active' : ''}`}
+                    onClick={() => setHudVisible(!hudVisible)}
+                  >
+                    {hudVisible ? 'Visible' : 'Hidden'}
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-segmented__btn"
+                    onClick={() => setHudScale(hudScale >= 1.15 ? 0.85 : Number((hudScale + 0.15).toFixed(2)))}
+                  >
+                    {Math.round(hudScale * 100)}%
+                  </button>
+                </div>
               </div>
             </div>
 
