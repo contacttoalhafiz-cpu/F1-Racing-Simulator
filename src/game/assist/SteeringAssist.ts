@@ -27,6 +27,7 @@ export class SteeringAssist {
     level: AssistLevel,
     correctionStrength: number,
     manualOverride: boolean,
+    activeBrake = 0,
   ): { finalSteer: number; assistSteer: number; active: boolean } {
     const cfg = STEERING_ASSIST_GAINS[level];
     if (level === 'off' || correctionStrength <= 0.01 || cfg.weight <= 0) {
@@ -66,7 +67,11 @@ export class SteeringAssist {
       this.prevAssistSteer + THREE.MathUtils.clamp(diff, -maxStep, maxStep);
     this.prevAssistSteer = smoothedAssist;
 
-    const authority = cfg.weight * correctionStrength;
+    const brakeStabilityScale =
+      level === 'full'
+        ? 1.0 - 0.18 * THREE.MathUtils.clamp((activeBrake - 0.4) / 0.6, 0, 1)
+        : 1.0 - 0.55 * THREE.MathUtils.clamp((activeBrake - 0.25) / 0.65, 0, 1);
+    const authority = cfg.weight * correctionStrength * brakeStabilityScale;
     const clampedAssist = THREE.MathUtils.clamp(
       smoothedAssist * authority,
       -cfg.maxAuthority,

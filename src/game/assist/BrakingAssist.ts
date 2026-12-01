@@ -47,8 +47,8 @@ export class BrakingAssist {
       }
     }
 
-    // Immediate over-speed check at current sample
-    if (speedMs > tracked.immediateTargetSpeedMs + 1.5) {
+    // Immediate over-speed check at current sample (with deadband to prevent brake/throttle oscillation)
+    if (speedMs > tracked.immediateTargetSpeedMs + 2.0) {
       const immediateDecel = (speedMs - tracked.immediateTargetSpeedMs) * 4.5;
       maxRequiredDecel = Math.max(maxRequiredDecel, immediateDecel);
     }

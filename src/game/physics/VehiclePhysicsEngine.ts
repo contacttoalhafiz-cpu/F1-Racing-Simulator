@@ -91,6 +91,17 @@ export class VehiclePhysicsEngine {
   private lastDownforceN = 0;
   private lastDragN = 0;
   private lastYawTorqueNm = 0;
+  private currentSteerRad = 0;
+  private lastYawAccelRadS2 = 0;
+  private lastLongTransferN = 0;
+  private lastFrontAxleLoadN = 0;
+  private lastRearAxleLoadN = 0;
+  private lastFrontGripUtil = 0;
+  private lastRearGripUtil = 0;
+  private lastFrontCombUtil = 0;
+  private lastRearCombUtil = 0;
+  private lastManualBrake = 0;
+  private lastAutoBrake = 0;
 
   private prevQuat = new THREE.Quaternion();
   private currQuat = new THREE.Quaternion();
@@ -171,6 +182,15 @@ export class VehiclePhysicsEngine {
     this.physicsTick = 0;
     this.lastSubsteps = 0;
     this.lastYawTorqueNm = 0;
+    this.currentSteerRad = 0;
+    this.lastYawAccelRadS2 = 0;
+    this.lastLongTransferN = 0;
+    this.lastFrontAxleLoadN = 0;
+    this.lastRearAxleLoadN = 0;
+    this.lastFrontGripUtil = 0;
+    this.lastRearGripUtil = 0;
+    this.lastManualBrake = 0;
+    this.lastAutoBrake = 0;
     this.lastEffectiveInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
     this.lastAssistTelemetry = undefined;
     this.assistController?.reset();
@@ -278,6 +298,7 @@ export class VehiclePhysicsEngine {
       this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
     }
 
+    const playerBrakeInput = inputs.brake;
     const assisted = this.assistController.process(
       dt,
       this.posX,
@@ -290,6 +311,8 @@ export class VehiclePhysicsEngine {
     inputs = assisted.inputs;
     this.lastEffectiveInputs = assisted.inputs;
     this.lastAssistTelemetry = assisted.telemetry;
+    this.lastManualBrake = playerBrakeInput;
+    this.lastAutoBrake = assisted.telemetry.autoBrake;
 
     const p = this.params;
     const sinY = Math.sin(this.yaw);
@@ -443,6 +466,9 @@ export class VehiclePhysicsEngine {
     const longTransfer = (p.massKg * this.longAccel * p.cgHeightMeters) / p.wheelbaseMeters;
     const frontAxleLoad = Math.max(300, staticFrontLoad - longTransfer);
     const rearAxleLoad = Math.max(300, staticRearLoad + longTransfer);
+    this.lastLongTransferN = longTransfer;
+    this.lastFrontAxleLoadN = frontAxleLoad;
+    this.lastRearAxleLoadN = rearAxleLoad;
 
     const latTransferFront =
       (p.massKg * this.latAccel * p.cgHeightMeters * p.frontWeightBias) / p.frontTrackWidthMeters;
@@ -450,9 +476,25 @@ export class VehiclePhysicsEngine {
       (p.massKg * this.latAccel * p.cgHeightMeters * (1 - p.frontWeightBias)) /
       p.rearTrackWidthMeters;
 
-    // Speed-dependent Ackermann steering angles
+    // Speed-dependent Ackermann steering angles with smooth rate limiting during deceleration
     const maxSteerAtSpeed = getMaxSteerAngleRad(speedKmh);
-    const centerSteer = inputs.steer * maxSteerAtSpeed;
+    const brakeSteerDamp =
+      inputs.brake > 0.2 && speedMs > 10
+        ? 1 - 0.28 * THREE.MathUtils.clamp((inputs.brake - 0.2) / 0.8, 0, 1)
+        : 1.0;
+    const targetSteerRad = inputs.steer * maxSteerAtSpeed * brakeSteerDamp;
+    const returningToCenter =
+      Math.abs(targetSteerRad) < Math.abs(this.currentSteerRad) &&
+      (Math.sign(targetSteerRad) === Math.sign(this.currentSteerRad) || Math.abs(targetSteerRad) < 1e-4);
+    const brakeRateTaper =
+      !returningToCenter && inputs.brake > 0.15 && speedMs > 16
+        ? 1 - 0.38 * inputs.brake
+        : 1.0;
+    const steerRateRadPerSec = (returningToCenter ? 12.0 : 1.65) * brakeRateTaper;
+    const maxSteerStep = steerRateRadPerSec * dt;
+    const steerDelta = targetSteerRad - this.currentSteerRad;
+    this.currentSteerRad += THREE.MathUtils.clamp(steerDelta, -maxSteerStep, maxSteerStep);
+    const centerSteer = this.currentSteerRad;
     const ackermann = getAckermannWheelAngles(
       centerSteer,
       p.wheelbaseMeters,
@@ -464,6 +506,10 @@ export class VehiclePhysicsEngine {
     let sumYawTorque = 0;
     let avgGroundHeight = 0;
     let avgCompression = 0;
+    let frontLatUtilSum = 0;
+    let rearLatUtilSum = 0;
+    let frontCombUtilSum = 0;
+    let rearCombUtilSum = 0;
 
     for (const id of WHEEL_IDS) {
       const wCfg = VEHICLE_CONFIG.wheels[id];
@@ -514,34 +560,46 @@ export class VehiclePhysicsEngine {
       const brakeBias = wCfg.isFront ? p.brakeBiasFront : 1 - p.brakeBiasFront;
       let brakeForceTarget = inputs.brake * p.maxBrakeForceN * brakeBias * 0.5;
 
-      if (this.absEnabled && inputs.brake > 0.1 && speedMs > 3 && Math.abs(slipRatio) > 0.1) {
-        const absScale = Math.max(0.28, 1 - ((Math.abs(slipRatio) - 0.1) / 0.14) * 0.72);
+      if (this.absEnabled && inputs.brake > 0.1 && speedMs > 3 && slipRatio < -0.11) {
+        const excessSlip = Math.min(1, (-slipRatio - 0.11) / 0.1);
+        const absScale = Math.max(0.05, 1 - excessSlip * 0.95);
         brakeForceTarget *= absScale;
       }
 
       const rollingForce =
         Math.sign(vLong) * p.rollingResistanceCoeff * surf.rollingResistanceMultiplier * normalLoadN;
 
-      // Lateral slip angle & crisp Formula slick cornering stiffness
+      // Lateral slip angle & friction-ellipse combined tyre grip model
       const wheelSpeed = Math.hypot(vLong, vLat);
       const lowSpeedFade = Math.min(1, wheelSpeed / 1.5);
       const slipAngle = Math.atan2(vLat, Math.max(1.5, Math.abs(vLong)));
       wState.slipAngleRad = slipAngle;
 
       const loadSensitivity = Math.max(0.82, 1.1 - 0.000038 * normalLoadN);
-      const axleGripBalance = wCfg.isFront ? 0.97 : 1.05;
+      const axleGripBalance = wCfg.isFront ? 0.94 : 1.07;
       const muPeak = 1.88 * surf.frictionMultiplier * loadSensitivity * axleGripBalance;
       const maxGripN = normalLoadN * muPeak;
 
-      const corneringStiffness = wCfg.isFront ? 10.1 : 10.7;
-      const rawFx = maxGripN * Math.sin(1.42 * Math.atan(10.5 * slipRatio));
-      const rawFy =
-        -maxGripN * lowSpeedFade * Math.sin(1.4 * Math.atan(corneringStiffness * slipAngle));
+      const peakLongSlip = 0.13;
+      const peakLatSlip = wCfg.isFront ? 0.145 : 0.136;
+      const sx = slipRatio / peakLongSlip;
+      const sy = Math.tan(THREE.MathUtils.clamp(slipAngle, -1.32, 1.32)) / peakLatSlip;
+      const sComb = Math.hypot(sx, sy);
+      const combinedFactor =
+        sComb > 1e-5 ? Math.sin(1.38 * Math.atan(1.45 * sComb)) / sComb : 0;
 
-      const combinedMag = Math.hypot(rawFx, rawFy);
-      const scale = combinedMag > maxGripN && combinedMag > 1e-6 ? maxGripN / combinedMag : 1;
-      const fWheelLong = rawFx * scale - rollingForce;
-      const fWheelLat = rawFy * scale;
+      const fWheelLong = maxGripN * (sx * combinedFactor) - rollingForce;
+      const fWheelLat = -maxGripN * lowSpeedFade * (sy * combinedFactor);
+
+      const latUtil = maxGripN > 1 ? Math.abs(fWheelLat) / maxGripN : 0;
+      const combUtil = maxGripN > 1 ? Math.hypot(fWheelLong, fWheelLat) / maxGripN : 0;
+      if (wCfg.isFront) {
+        frontLatUtilSum += latUtil * 0.5;
+        frontCombUtilSum += combUtil * 0.5;
+      } else {
+        rearLatUtilSum += latUtil * 0.5;
+        rearCombUtilSum += combUtil * 0.5;
+      }
 
       wState.longitudinalForceN = fWheelLong;
       wState.lateralForceN = fWheelLat;
@@ -575,6 +633,11 @@ export class VehiclePhysicsEngine {
     const yawDampingTorque = -this.yawRate * (65 + speedMs * 2.2);
     const totalYawTorque = sumYawTorque + yawDampingTorque;
     this.lastYawTorqueNm = totalYawTorque;
+    this.lastYawAccelRadS2 = totalYawTorque / p.yawInertiaKgM2;
+    this.lastFrontGripUtil = frontLatUtilSum;
+    this.lastRearGripUtil = rearLatUtilSum;
+    this.lastFrontCombUtil = frontCombUtilSum;
+    this.lastRearCombUtil = rearCombUtilSum;
 
     const aFwd = sumFx / p.massKg;
     const aRight = sumFz / p.massKg;
@@ -689,6 +752,25 @@ export class VehiclePhysicsEngine {
       wheels: this.wheels,
       assist: this.lastAssistTelemetry,
       lapTiming: this.lapTiming.getTelemetry(),
+      dynamics: {
+        frontAxleLoadN: this.lastFrontAxleLoadN,
+        rearAxleLoadN: this.lastRearAxleLoadN,
+        longWeightTransferN: this.lastLongTransferN,
+        frontLatGripUtil: this.lastFrontGripUtil,
+        rearLatGripUtil: this.lastRearGripUtil,
+        frontCombinedUtil: this.lastFrontCombUtil,
+        rearCombinedUtil: this.lastRearCombUtil,
+        frontSlipAngleDeg:
+          ((this.wheels.fl.slipAngleRad + this.wheels.fr.slipAngleRad) * 0.5 * 180) / Math.PI,
+        rearSlipAngleDeg:
+          ((this.wheels.rl.slipAngleRad + this.wheels.rr.slipAngleRad) * 0.5 * 180) / Math.PI,
+        brakeBiasFront: this.params.brakeBiasFront,
+        yawRateRadS: this.yawRate,
+        yawAccelRadS2: this.lastYawAccelRadS2,
+        steerAngleDeg: (this.currentSteerRad * 180) / Math.PI,
+        manualBrake: this.lastManualBrake,
+        autoBrake: this.lastAutoBrake,
+      },
     };
   }
 }

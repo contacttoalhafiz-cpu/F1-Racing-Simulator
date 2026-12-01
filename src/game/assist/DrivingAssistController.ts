@@ -74,6 +74,16 @@ export class DrivingAssistController {
       };
     }
 
+    const brakeRes = this.brakingAssist.compute(
+      dt,
+      speedMs,
+      playerInputs.brake,
+      this.tracker.getRacingLine(),
+      tracked,
+      this.settings.braking,
+      this.settings.correctionStrength,
+    );
+
     const steerRes = this.steeringAssist.compute(
       dt,
       worldX,
@@ -85,16 +95,7 @@ export class DrivingAssistController {
       this.settings.steering,
       this.settings.correctionStrength,
       this.settings.manualOverride,
-    );
-
-    const brakeRes = this.brakingAssist.compute(
-      dt,
-      speedMs,
-      playerInputs.brake,
-      this.tracker.getRacingLine(),
-      tracked,
-      this.settings.braking,
-      this.settings.correctionStrength,
+      brakeRes.finalBrake,
     );
 
     const throttleRes = this.throttleAssist.compute(

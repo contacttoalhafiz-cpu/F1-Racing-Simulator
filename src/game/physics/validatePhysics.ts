@@ -1000,6 +1000,231 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
   }
 
+  // Helper for braking/cornering regression scenarios
+  const runBrakingScenario = (
+    targetKmh: number,
+    brakeFn: (t: number) => number,
+    steerFn: (t: number) => number,
+    durationSec: number,
+    preset: 'off' | 'low' | 'medium' | 'high' | 'full' = 'off',
+  ) => {
+    const engine = new VehiclePhysicsEngine(trackData);
+    const map = ASSIST_PRESET_MAP[preset];
+    engine.setDrivingAssistSettings({
+      preset,
+      steering: map.steering,
+      braking: map.braking,
+      throttle: map.throttle,
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    for (let i = 0; i < 20 * 60; i++) {
+      const t = engine.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+      if (t.speedKmh >= targetKmh) break;
+    }
+    const startPos = engine.stepFrame(0, ZERO_INPUTS).rawPosition;
+    const startSnap = engine.getDebugSnapshot();
+    let peakYawRate = 0;
+    let peakYawAccel = 0;
+    let maxRearSlipAtSpeedDeg = 0;
+    let maxFrontSlipAtSpeedDeg = 0;
+    let rearLockedFrames = 0;
+    let prevYawRate = startSnap.yawRate;
+    let maxSteerStepDeg = 0;
+    let prevSteerDeg = 0;
+    let lastTel = engine.stepFrame(0, ZERO_INPUTS);
+
+    const steps = Math.round(durationSec * 60);
+    for (let i = 0; i < steps; i++) {
+      const t = i / 60;
+      lastTel = engine.stepFrame(1 / 60, {
+        throttle: 0,
+        brake: brakeFn(t),
+        reverse: 0,
+        steer: steerFn(t),
+      });
+      const dyn = lastTel.dynamics;
+      if (dyn) {
+        const yr = Math.abs(dyn.yawRateRadS);
+        const ya = Math.abs((dyn.yawRateRadS - prevYawRate) * 60);
+        prevYawRate = dyn.yawRateRadS;
+        peakYawRate = Math.max(peakYawRate, yr);
+        peakYawAccel = Math.max(peakYawAccel, ya);
+        if (lastTel.speedKmh > 60 && lastTel.surface === 'asphalt') {
+          maxFrontSlipAtSpeedDeg = Math.max(maxFrontSlipAtSpeedDeg, Math.abs(dyn.frontSlipAngleDeg));
+          maxRearSlipAtSpeedDeg = Math.max(maxRearSlipAtSpeedDeg, Math.abs(dyn.rearSlipAngleDeg));
+        }
+        const steerStep = Math.abs(dyn.steerAngleDeg - prevSteerDeg);
+        if (i > 0) maxSteerStepDeg = Math.max(maxSteerStepDeg, steerStep);
+        prevSteerDeg = dyn.steerAngleDeg;
+      }
+      if (lastTel.wheels.rl.locked || lastTel.wheels.rr.locked) rearLockedFrames += 1;
+    }
+    const dist = Math.hypot(
+      lastTel.rawPosition[0] - startPos[0],
+      lastTel.rawPosition[2] - startPos[2],
+    );
+    return {
+      peakYawRate,
+      peakYawAccel,
+      maxFrontSlipAtSpeedDeg,
+      maxRearSlipAtSpeedDeg,
+      rearLockedFrames,
+      maxSteerStepDeg,
+      endSpeedKmh: lastTel.speedKmh,
+      endYawRate: Math.abs(lastTel.dynamics?.yawRateRadS ?? 0),
+      dist,
+    };
+  };
+
+  // 54. Straight-line heavy braking from 100, 200 and 300 km/h
+  {
+    const b100 = runBrakingScenario(100, () => 1, () => 0, 2.2);
+    const b200 = runBrakingScenario(200, () => 1, () => 0, 3.2);
+    const b300 = runBrakingScenario(300, () => 1, () => 0, 4.2);
+    checks.push({
+      name: '54. Straight-line heavy braking stability (100 / 200 / 300 km/h)',
+      passed:
+        b100.endSpeedKmh < 5 &&
+        b200.endSpeedKmh < 5 &&
+        b300.endSpeedKmh < 5 &&
+        b100.peakYawRate < 0.02 &&
+        b200.peakYawRate < 0.02 &&
+        b300.peakYawRate < 0.10,
+      detail: `d100=${b100.dist.toFixed(1)}m, d200=${b200.dist.toFixed(1)}m, d300=${b300.dist.toFixed(1)}m, maxYaw=${Math.max(b100.peakYawRate, b200.peakYawRate, b300.peakYawRate).toFixed(4)}rad/s`,
+    });
+  }
+
+  // 55. Moderate braking while cornering (200 km/h)
+  {
+    const res = runBrakingScenario(200, () => 0.55, () => 0.65, 1.3);
+    checks.push({
+      name: '55. Moderate braking while cornering (controlled yaw, no spin)',
+      passed:
+        res.peakYawRate < 0.75 &&
+        res.maxRearSlipAtSpeedDeg < 12.0 &&
+        res.rearLockedFrames === 0,
+      detail: `peakYaw=${res.peakYawRate.toFixed(3)}rad/s, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°, rLock=${res.rearLockedFrames}`,
+    });
+  }
+
+  // 56. Heavy braking while cornering (220 km/h)
+  {
+    const res = runBrakingScenario(220, () => 1.0, () => 0.75, 1.3);
+    checks.push({
+      name: '56. Heavy braking while cornering (no violent rear snap)',
+      passed:
+        res.peakYawRate < 1.30 &&
+        res.maxRearSlipAtSpeedDeg < 20.0 &&
+        res.rearLockedFrames <= 2,
+      detail: `peakYaw=${res.peakYawRate.toFixed(3)}rad/s, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°, rLock=${res.rearLockedFrames}`,
+    });
+  }
+
+  // 57. Progressive trail braking
+  {
+    const res = runBrakingScenario(
+      200,
+      (t) => Math.max(0, 0.9 - t * 0.45),
+      (t) => Math.min(0.85, t * 0.55),
+      1.5,
+    );
+    checks.push({
+      name: '57. Progressive trail braking (smooth rotation & zero lockup)',
+      passed:
+        res.peakYawRate > 0.2 &&
+        res.peakYawRate < 0.85 &&
+        res.maxRearSlipAtSpeedDeg < 12.0 &&
+        res.rearLockedFrames === 0,
+      detail: `peakYaw=${res.peakYawRate.toFixed(3)}rad/s, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°, rLock=${res.rearLockedFrames}`,
+    });
+  }
+
+  // 58. Sudden brake application during a high-speed corner (220 km/h)
+  {
+    const res = runBrakingScenario(220, (t) => (t > 0.4 ? 1.0 : 0), () => 0.5, 1.4);
+    checks.push({
+      name: '58. Sudden brake application in high-speed corner (220 km/h)',
+      passed:
+        res.peakYawRate < 0.65 &&
+        res.maxRearSlipAtSpeedDeg < 12.0 &&
+        res.rearLockedFrames <= 2,
+      detail: `peakYaw=${res.peakYawRate.toFixed(3)}rad/s, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°, rLock=${res.rearLockedFrames}`,
+    });
+  }
+
+  // 59. Rear axle grip stability & ABS lockup prevention
+  {
+    const res = runBrakingScenario(240, () => 1.0, () => 0.35, 1.5);
+    checks.push({
+      name: '59. Rear axle grip stability & ABS lockup prevention',
+      passed: res.rearLockedFrames <= 2 && res.maxRearSlipAtSpeedDeg < 10.0,
+      detail: `rLock=${res.rearLockedFrames}, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°`,
+    });
+  }
+
+  // 60. Smooth steering sensitivity during rapid deceleration
+  {
+    const res = runBrakingScenario(220, () => 1.0, () => 1.0, 1.5);
+    checks.push({
+      name: '60. Smooth steering rate limit during rapid deceleration',
+      passed: res.maxSteerStepDeg < 1.8 && res.peakYawAccel < 14.0,
+      detail: `maxSteerStep/frame=${res.maxSteerStepDeg.toFixed(3)}°, peakYawAcc=${res.peakYawAccel.toFixed(2)}rad/s²`,
+    });
+  }
+
+  // 61. Grip recovery after releasing the brake
+  {
+    const res = runBrakingScenario(
+      180,
+      (t) => (t < 0.45 ? 0.7 : 0),
+      (t) => (t < 0.55 ? 0.35 : 0),
+      1.3,
+    );
+    checks.push({
+      name: '61. Smooth grip & yaw recovery after brake release',
+      passed: res.endYawRate < 0.05 && res.maxRearSlipAtSpeedDeg < 12.0,
+      detail: `endYawRate=${res.endYawRate.toFixed(4)}rad/s, maxRSlip(asphalt)=${res.maxRearSlipAtSpeedDeg.toFixed(1)}°`,
+    });
+  }
+
+  // 62. Left and right braking + cornering symmetry
+  {
+    const left = runBrakingScenario(180, () => 0.65, () => 0.6, 0.75);
+    const right = runBrakingScenario(180, () => 0.65, () => -0.6, 0.75);
+    const symDiff = Math.abs(left.peakYawRate - right.peakYawRate);
+    checks.push({
+      name: '62. Left and right braking+cornering symmetry',
+      passed: symDiff < 0.03,
+      detail: `leftPeak=${left.peakYawRate.toFixed(3)}, rightPeak=${right.peakYawRate.toFixed(3)}, diff=${symDiff.toFixed(4)}`,
+    });
+  }
+
+  // 63. Manual braking while automatic steering is active across all presets
+  {
+    const presets: Array<'off' | 'low' | 'medium' | 'high' | 'full'> = [
+      'off',
+      'low',
+      'medium',
+      'high',
+      'full',
+    ];
+    let allStable = true;
+    const summary: string[] = [];
+    for (const p of presets) {
+      const res = runBrakingScenario(200, () => 0.75, () => 0.4, 1.8, p);
+      if (res.peakYawRate >= 1.1 || res.rearLockedFrames > 3) {
+        allStable = false;
+      }
+      summary.push(`${p}:${res.peakYawRate.toFixed(2)}`);
+    }
+    checks.push({
+      name: '63. Manual braking with active steering assist (Off..Full)',
+      passed: allStable,
+      detail: `peakYaw=[${summary.join(', ')}]rad/s`,
+    });
+  }
+
   return {
     passed: checks.every((c) => c.passed),
     checks,

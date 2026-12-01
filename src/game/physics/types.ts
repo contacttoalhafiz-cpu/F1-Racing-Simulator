@@ -62,6 +62,24 @@ export interface WheelPhysicsState {
   spinning: boolean;
 }
 
+export interface VehicleDynamicsTelemetry {
+  frontAxleLoadN: number;
+  rearAxleLoadN: number;
+  longWeightTransferN: number;
+  frontLatGripUtil: number;
+  rearLatGripUtil: number;
+  frontCombinedUtil: number;
+  rearCombinedUtil: number;
+  frontSlipAngleDeg: number;
+  rearSlipAngleDeg: number;
+  brakeBiasFront: number;
+  yawRateRadS: number;
+  yawAccelRadS2: number;
+  steerAngleDeg: number;
+  manualBrake: number;
+  autoBrake: number;
+}
+
 export interface VehicleTelemetryState {
   position: [number, number, number];
   rawPosition: [number, number, number];
@@ -93,5 +111,6 @@ export interface VehicleTelemetryState {
   wheels: Record<'fl' | 'fr' | 'rl' | 'rr', WheelPhysicsState>;
   assist?: AssistTelemetry;
   lapTiming?: LapTimingTelemetry;
+  dynamics?: VehicleDynamicsTelemetry;
 }
 

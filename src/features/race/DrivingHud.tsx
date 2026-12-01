@@ -419,6 +419,39 @@ export function PhysicsDebugDrawer({ fps }: { fps: number }) {
             </div>
           </>
         )}
+        {telemetry.dynamics && (
+          <>
+            <div>
+              Axle Load F/R: {Math.round(telemetry.dynamics.frontAxleLoadN)}N /{' '}
+              {Math.round(telemetry.dynamics.rearAxleLoadN)}N (Δ
+              {Math.round(telemetry.dynamics.longWeightTransferN)}N)
+            </div>
+            <div>
+              Lat Util F/R: {(telemetry.dynamics.frontLatGripUtil * 100).toFixed(0)}% /{' '}
+              {(telemetry.dynamics.rearLatGripUtil * 100).toFixed(0)}%
+            </div>
+            <div>
+              Comb Util F/R: {(telemetry.dynamics.frontCombinedUtil * 100).toFixed(0)}% /{' '}
+              {(telemetry.dynamics.rearCombinedUtil * 100).toFixed(0)}%
+            </div>
+            <div>
+              Slip F/R: {telemetry.dynamics.frontSlipAngleDeg.toFixed(1)}° /{' '}
+              {telemetry.dynamics.rearSlipAngleDeg.toFixed(1)}°
+            </div>
+            <div>
+              Yaw / YawAcc: {telemetry.dynamics.yawRateRadS.toFixed(2)} rad/s /{' '}
+              {telemetry.dynamics.yawAccelRadS2.toFixed(2)} rad/s²
+            </div>
+            <div>
+              Steer / Bias: {telemetry.dynamics.steerAngleDeg.toFixed(1)}° /{' '}
+              {(telemetry.dynamics.brakeBiasFront * 100).toFixed(0)}% F
+            </div>
+            <div>
+              Brake Man/Auto: {(telemetry.dynamics.manualBrake * 100).toFixed(0)}% /{' '}
+              {(telemetry.dynamics.autoBrake * 100).toFixed(0)}%
+            </div>
+          </>
+        )}
       </div>
       <div className="test-session__wheel-table">
         {(['fl', 'fr', 'rl', 'rr'] as const).map((id) => {
