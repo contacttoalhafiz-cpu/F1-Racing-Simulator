@@ -1,18 +1,22 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import type { BuiltTrackData } from '@/game/track/TrackBuilder';
 import { liveVehiclePose } from '@/store/useSessionStore';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { type MinimapOrientation, useSettingsStore } from '@/store/useSettingsStore';
 
 export interface MinimapOpponent {
   id: string;
+  driverNumber?: string;
   position: [number, number, number];
   yaw: number;
   color: string;
+  selected?: boolean;
+  inPitLane?: boolean;
 }
 
 interface CircuitMinimapProps {
   trackData: BuiltTrackData;
   opponents?: MinimapOpponent[];
+  yellowFlagSectors?: number[];
 }
 
 export interface MinimapProjection {
@@ -22,6 +26,57 @@ export interface MinimapProjection {
   pitPath: string;
   startFinishLine: { x1: number; y1: number; x2: number; y2: number };
   sectorMarkers: Array<{ sector: number; x: number; y: number }>;
+}
+
+const DYNAMIC_PLAYER_ANCHOR_Y = 36; // Lower-middle in -100..100 SVG space (more upcoming track ahead)
+
+export function shortestAngleDiffRad(current: number, target: number): number {
+  return Math.atan2(Math.sin(target - current), Math.cos(target - current));
+}
+
+/**
+ * Computes dynamic minimap scale and world-to-SVG transform parameters.
+ * At low speed: closer zoom (0.86); at high speed: wider view (0.46) to reveal upcoming corners.
+ */
+export function computeDynamicMinimapTransform(
+  playerX: number,
+  playerZ: number,
+  yawRad: number,
+  speedMs: number,
+  orientation: MinimapOrientation,
+  autoZoom: boolean,
+  manualZoom: number,
+): {
+  zoom: number;
+  rotationDeg: number;
+  playerHeadingDeg: number;
+  worldTransform: string;
+  playerTransform: string;
+} {
+  const speedFrac = Math.min(1, Math.max(0, speedMs) / 85);
+  const zoom = autoZoom ? 0.86 - speedFrac * 0.4 : 0.68 * manualZoom;
+
+  const fwdX = -Math.sin(yawRad);
+  const fwdZ = -Math.cos(yawRad);
+  const headingDeg = (Math.atan2(fwdX, -fwdZ) * 180) / Math.PI;
+
+  if (orientation === 'heading-up') {
+    return {
+      zoom,
+      rotationDeg: -headingDeg,
+      playerHeadingDeg: 0,
+      worldTransform: `translate(0, ${DYNAMIC_PLAYER_ANCHOR_Y}) scale(${zoom.toFixed(4)}) rotate(${(-headingDeg).toFixed(2)}) translate(${(-playerX).toFixed(2)}, ${(-playerZ).toFixed(2)})`,
+      playerTransform: `translate(0, ${DYNAMIC_PLAYER_ANCHOR_Y})`,
+    };
+  }
+
+  return {
+    zoom,
+    rotationDeg: 0,
+    playerHeadingDeg: headingDeg,
+    worldTransform: `translate(0, ${DYNAMIC_PLAYER_ANCHOR_Y}) scale(${zoom.toFixed(4)}) translate(${(-playerX).toFixed(2)}, ${(-playerZ).toFixed(2)})`,
+    playerTransform: `translate(0, ${DYNAMIC_PLAYER_ANCHOR_Y}) rotate(${headingDeg.toFixed(2)})`,
+  };
 }
 
 /**
@@ -85,132 +140,205 @@ export function buildMinimapProjection(trackData: BuiltTrackData): MinimapProjec
 }
 
 /**
- * Live bottom-left SVG circuit minimap driven directly from trackData and
- * liveVehiclePose via requestAnimationFrame (zero React re-renders).
+ * EA Sports F1-inspired bottom-left circuit minimap supporting Dynamic (player-following,
+ * heading-up, speed-dependent zoom) and Full Circuit modes via direct RAF SVG transforms.
  */
 export const CircuitMinimap = memo(function CircuitMinimap({
   trackData,
   opponents = [],
+  yellowFlagSectors = [],
 }: CircuitMinimapProps) {
   const hudVisible = useSettingsStore((s) => s.hudVisible);
-  const minimapVisible = useSettingsStore((s) => s.minimapVisible);
+  const minimapMode = useSettingsStore((s) => s.minimapMode);
+  const minimapOrientation = useSettingsStore((s) => s.minimapOrientation);
+  const minimapAutoZoom = useSettingsStore((s) => s.minimapAutoZoom);
+  const minimapZoom = useSettingsStore((s) => s.minimapZoom);
   const minimapSize = useSettingsStore((s) => s.minimapSize);
   const minimapOpacity = useSettingsStore((s) => s.minimapOpacity);
+  const minimapShowBackground = useSettingsStore((s) => s.minimapShowBackground);
+  const minimapShowSectors = useSettingsStore((s) => s.minimapShowSectors);
 
   const projection = useMemo(() => buildMinimapProjection(trackData), [trackData]);
+  const worldGroupRef = useRef<SVGGElement>(null);
   const playerMarkerRef = useRef<SVGGElement>(null);
+  const smoothedYawRef = useRef<number>(liveVehiclePose.yaw);
+  const smoothedSpeedRef = useRef<number>(liveVehiclePose.speedMs);
+  const initializedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!hudVisible || !minimapVisible) return;
+    if (!hudVisible || minimapMode === 'off') return;
+    initializedRef.current = false;
     let rafId = 0;
+    let lastTime = performance.now();
 
-    const updateMarker = () => {
-      const el = playerMarkerRef.current;
-      if (el) {
-        const [px, , pz] = liveVehiclePose.position;
-        const fwdX = -Math.sin(liveVehiclePose.yaw);
-        const fwdZ = -Math.cos(liveVehiclePose.yaw);
+    const updateMarker = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const [px, , pz] = liveVehiclePose.position;
+
+      if (!initializedRef.current) {
+        smoothedYawRef.current = liveVehiclePose.yaw;
+        smoothedSpeedRef.current = liveVehiclePose.speedMs;
+        initializedRef.current = true;
+      } else {
+        const yawDiff = shortestAngleDiffRad(smoothedYawRef.current, liveVehiclePose.yaw);
+        smoothedYawRef.current += yawDiff * (1 - Math.exp(-9.0 * dt));
+        smoothedSpeedRef.current +=
+          (liveVehiclePose.speedMs - smoothedSpeedRef.current) * (1 - Math.exp(-4.5 * dt));
+      }
+
+      if (minimapMode === 'dynamic') {
+        const tf = computeDynamicMinimapTransform(
+          px,
+          pz,
+          smoothedYawRef.current,
+          smoothedSpeedRef.current,
+          minimapOrientation,
+          minimapAutoZoom,
+          minimapZoom,
+        );
+        worldGroupRef.current?.setAttribute('transform', tf.worldTransform);
+        playerMarkerRef.current?.setAttribute('transform', tf.playerTransform);
+      } else {
+        worldGroupRef.current?.setAttribute('transform', '');
+        const fwdX = -Math.sin(smoothedYawRef.current);
+        const fwdZ = -Math.cos(smoothedYawRef.current);
         const deg = (Math.atan2(fwdX, -fwdZ) * 180) / Math.PI;
-        el.setAttribute(
+        playerMarkerRef.current?.setAttribute(
           'transform',
           `translate(${px.toFixed(2)}, ${pz.toFixed(2)}) rotate(${deg.toFixed(1)})`,
         );
       }
+
       rafId = requestAnimationFrame(updateMarker);
     };
 
     rafId = requestAnimationFrame(updateMarker);
     return () => cancelAnimationFrame(rafId);
-  }, [hudVisible, minimapVisible]);
+  }, [
+    hudVisible,
+    minimapMode,
+    minimapOrientation,
+    minimapAutoZoom,
+    minimapZoom,
+  ]);
 
-  if (!hudVisible || !minimapVisible) return null;
+  if (!hudVisible || minimapMode === 'off') return null;
+
+  const isDynamic = minimapMode === 'dynamic';
+  const viewBox = isDynamic ? '-100 -100 200 200' : projection.viewBox;
+  const strokeOuter = isDynamic ? 22 : 34;
+  const strokeInner = isDynamic ? 15 : 21;
+  const pitStroke = isDynamic ? 9 : 14;
 
   return (
     <div
-      className="f1-minimap"
+      className={`f1-minimap ${!minimapShowBackground ? 'f1-minimap--no-bg' : ''}`}
       style={{
         width: `${minimapSize}px`,
-        height: `${Math.round(minimapSize * 0.72)}px`,
+        height: `${isDynamic ? minimapSize : Math.round(minimapSize * 0.72)}px`,
         opacity: minimapOpacity,
       }}
       aria-label="Circuit Minimap"
     >
-      <svg viewBox={projection.viewBox} className="f1-minimap__svg" preserveAspectRatio="xMidYMid meet">
-        {/* Pit lane outline */}
-        <path
-          d={projection.pitPath}
-          fill="none"
-          stroke="rgba(148, 163, 184, 0.45)"
-          strokeWidth={14}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Track outer border */}
-        <path
-          d={projection.trackPath}
-          fill="none"
-          stroke="rgba(15, 23, 42, 0.9)"
-          strokeWidth={34}
-          strokeLinejoin="round"
-        />
-
-        {/* Main circuit ribbon */}
-        <path
-          d={projection.trackPath}
-          fill="none"
-          stroke="rgba(226, 232, 240, 0.72)"
-          strokeWidth={20}
-          strokeLinejoin="round"
-        />
-
-        {/* Sector markers */}
-        {projection.sectorMarkers.map((m) => (
-          <circle
-            key={m.sector}
-            cx={m.x}
-            cy={m.y}
-            r={16}
-            fill="rgba(56, 189, 248, 0.75)"
-          />
-        ))}
-
-        {/* Start / Finish line */}
-        <line
-          x1={projection.startFinishLine.x1}
-          y1={projection.startFinishLine.y1}
-          x2={projection.startFinishLine.x2}
-          y2={projection.startFinishLine.y2}
-          stroke="#e10600"
-          strokeWidth={14}
-          strokeLinecap="butt"
-        />
-
-        {/* Future AI opponent markers */}
-        {opponents.map((opp) => (
-          <circle
-            key={opp.id}
-            cx={opp.position[0]}
-            cy={opp.position[2]}
-            r={22}
-            fill={opp.color}
-            stroke="#0f172a"
-            strokeWidth={6}
-          />
-        ))}
-
-        {/* Live player marker */}
-        <g ref={playerMarkerRef}>
-          <polygon
-            points="0,-34 24,26 0,14 -24,26"
-            fill="#e10600"
-            stroke="#ffffff"
-            strokeWidth={7}
+      <svg viewBox={viewBox} className="f1-minimap__svg" preserveAspectRatio="xMidYMid meet">
+        <g ref={worldGroupRef}>
+          {/* Pit lane */}
+          <path
+            d={projection.pitPath}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.42)"
+            strokeWidth={pitStroke}
+            strokeLinecap="round"
             strokeLinejoin="round"
           />
+
+          {/* Thin light-grey track boundary */}
+          <path
+            d={projection.trackPath}
+            fill="none"
+            stroke="rgba(226, 232, 240, 0.78)"
+            strokeWidth={strokeOuter}
+            strokeLinejoin="round"
+          />
+
+          {/* Dark grey track surface */}
+          <path
+            d={projection.trackPath}
+            fill="none"
+            stroke="#1e2430"
+            strokeWidth={strokeInner}
+            strokeLinejoin="round"
+          />
+
+          {/* Sector markers & optional yellow flag highlight */}
+          {minimapShowSectors &&
+            projection.sectorMarkers.map((m) => {
+              const isYellow = yellowFlagSectors.includes(m.sector);
+              return (
+                <circle
+                  key={m.sector}
+                  cx={m.x}
+                  cy={m.y}
+                  r={isDynamic ? 10 : 16}
+                  fill={isYellow ? '#facc15' : 'rgba(56, 189, 248, 0.8)'}
+                />
+              );
+            })}
+
+          {/* Start / Finish checkered marker */}
+          <line
+            x1={projection.startFinishLine.x1}
+            y1={projection.startFinishLine.y1}
+            x2={projection.startFinishLine.x2}
+            y2={projection.startFinishLine.y2}
+            stroke="#ffffff"
+            strokeWidth={isDynamic ? 10 : 14}
+            strokeDasharray={isDynamic ? '4 4' : '6 6'}
+          />
+
+          {/* Future AI opponent markers */}
+          {opponents.map((opp) => (
+            <g
+              key={opp.id}
+              transform={`translate(${opp.position[0].toFixed(1)}, ${opp.position[2].toFixed(1)})`}
+            >
+              <circle
+                r={isDynamic ? 14 : 22}
+                fill={opp.color}
+                stroke={opp.selected ? '#facc15' : '#0f172a'}
+                strokeWidth={opp.selected ? 5 : 4}
+                opacity={opp.inPitLane ? 0.65 : 1}
+              />
+            </g>
+          ))}
+        </g>
+
+        {/* Player arrow marker with subtle highlight */}
+        <g ref={playerMarkerRef}>
+          {isDynamic ? (
+            <>
+              <circle r={11} fill="rgba(225, 6, 0, 0.28)" />
+              <polygon
+                points="0,-9 6.5,7 0,3.5 -6.5,7"
+                fill="#e10600"
+                stroke="#ffffff"
+                strokeWidth={1.8}
+                strokeLinejoin="round"
+              />
+            </>
+          ) : (
+            <polygon
+              points="0,-34 24,26 0,14 -24,26"
+              fill="#e10600"
+              stroke="#ffffff"
+              strokeWidth={7}
+              strokeLinejoin="round"
+            />
+          )}
         </g>
       </svg>
     </div>
   );
 });
-

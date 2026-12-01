@@ -9,7 +9,12 @@ import {
   type GraphicsQuality,
   QUALITY_PRESETS,
 } from '@/data/gameConfig';
-import { type RacingLineMode, useSettingsStore } from '@/store/useSettingsStore';
+import {
+  type MinimapMode,
+  type MinimapOrientation,
+  type RacingLineMode,
+  useSettingsStore,
+} from '@/store/useSettingsStore';
 import './SettingsPage.css';
 
 const QUALITY_OPTIONS: GraphicsQuality[] = ['low', 'medium', 'high'];
@@ -22,6 +27,17 @@ const RACING_LINE_OPTIONS: Array<{ value: RacingLineMode; label: string }> = [
   { value: 'full', label: 'Full' },
   { value: 'corners', label: 'Corners Only' },
   { value: 'off', label: 'Off' },
+];
+
+const MINIMAP_MODE_OPTIONS: Array<{ value: MinimapMode; label: string }> = [
+  { value: 'dynamic', label: 'Dynamic' },
+  { value: 'full', label: 'Full Circuit' },
+  { value: 'off', label: 'Off' },
+];
+
+const MINIMAP_ORIENTATION_OPTIONS: Array<{ value: MinimapOrientation; label: string }> = [
+  { value: 'heading-up', label: 'Heading Up' },
+  { value: 'fixed', label: 'Fixed' },
 ];
 
 /**
@@ -42,9 +58,14 @@ export function SettingsPage() {
     hudOpacity,
     speedometerVisible,
     timingPanelVisible,
-    minimapVisible,
+    minimapMode,
+    minimapOrientation,
+    minimapAutoZoom,
+    minimapZoom,
     minimapSize,
     minimapOpacity,
+    minimapShowBackground,
+    minimapShowSectors,
     racingLineMode,
     racingLineOpacity,
     developerMode,
@@ -61,14 +82,20 @@ export function SettingsPage() {
     setHudOpacity,
     setSpeedometerVisible,
     setTimingPanelVisible,
-    setMinimapVisible,
+    setMinimapMode,
+    setMinimapOrientation,
+    setMinimapAutoZoom,
+    setMinimapZoom,
     setMinimapSize,
     setMinimapOpacity,
+    setMinimapShowBackground,
+    setMinimapShowSectors,
     setRacingLineMode,
     setRacingLineOpacity,
     setDeveloperMode,
     setShowGrid,
     setCameraPreset,
+    resetMinimapDefaults,
     resetHudDefaults,
     resetDefaults,
   } = useSettingsStore();
@@ -380,21 +407,78 @@ export function SettingsPage() {
 
               <div className="settings-row">
                 <div>
-                  <div className="settings-row__label">Circuit Minimap ({minimapSize}px)</div>
-                  <div className="settings-row__hint">Toggle live map and adjust size / opacity</div>
+                  <div className="settings-row__label">Minimap Mode</div>
+                  <div className="settings-row__hint">Dynamic (heading-up) or Full Circuit overview</div>
                 </div>
                 <div className="settings-segmented">
+                  {MINIMAP_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        minimapMode === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setMinimapMode(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Minimap Orientation &amp; Zoom</div>
+                  <div className="settings-row__hint">
+                    Auto-zoom ({minimapAutoZoom ? 'On' : 'Off'}) • Manual {minimapZoom.toFixed(1)}x
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {MINIMAP_ORIENTATION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        minimapOrientation === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setMinimapOrientation(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                   <button
                     type="button"
-                    className={`settings-segmented__btn ${minimapVisible ? 'is-active' : ''}`}
-                    onClick={() => setMinimapVisible(!minimapVisible)}
+                    className={`settings-segmented__btn ${minimapAutoZoom ? 'is-active' : ''}`}
+                    onClick={() => setMinimapAutoZoom(!minimapAutoZoom)}
                   >
-                    {minimapVisible ? 'Visible' : 'Hidden'}
+                    Auto Zoom
                   </button>
+                  {!minimapAutoZoom && (
+                    <input
+                      type="range"
+                      className="settings-slider"
+                      min={0.6}
+                      max={2.0}
+                      step={0.1}
+                      value={minimapZoom}
+                      onChange={(e) => setMinimapZoom(Number(e.target.value))}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Minimap Size ({minimapSize}px) &amp; Opacity ({Math.round(minimapOpacity * 100)}%)
+                  </div>
+                  <div className="settings-row__hint">Adjust dimensions and transparency</div>
+                </div>
+                <div className="settings-segmented">
                   <input
                     type="range"
                     className="settings-slider"
-                    min={130}
+                    min={140}
                     max={280}
                     step={10}
                     value={minimapSize}
@@ -409,6 +493,29 @@ export function SettingsPage() {
                     value={minimapOpacity}
                     onChange={(e) => setMinimapOpacity(Number(e.target.value))}
                   />
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Minimap Background &amp; Sectors</div>
+                  <div className="settings-row__hint">Toggle translucent backdrop and sector dots</div>
+                </div>
+                <div className="settings-segmented">
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${minimapShowBackground ? 'is-active' : ''}`}
+                    onClick={() => setMinimapShowBackground(!minimapShowBackground)}
+                  >
+                    Backdrop {minimapShowBackground ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`settings-segmented__btn ${minimapShowSectors ? 'is-active' : ''}`}
+                    onClick={() => setMinimapShowSectors(!minimapShowSectors)}
+                  >
+                    Sectors {minimapShowSectors ? 'On' : 'Off'}
+                  </button>
                 </div>
               </div>
 
@@ -468,6 +575,13 @@ export function SettingsPage() {
             </div>
 
             <div className="settings-page__footer">
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={16} />}
+                onClick={resetMinimapDefaults}
+              >
+                Reset Minimap Defaults
+              </Button>
               <Button
                 variant="ghost"
                 icon={<RotateCcw size={16} />}

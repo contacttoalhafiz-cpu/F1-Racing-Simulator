@@ -23,22 +23,23 @@ const LEVEL_COLORS: Record<RacingLineGuidanceLevel, THREE.Color> = {
 
 /**
  * Creates a sleek forward-pointing chevron/ribbon segment geometry lying flat in XZ.
+ * Built with negated shape Y so rotateX(-PI/2) maps -Y -> +Z while preserving
+ * CCW winding and upward (+Y) face normals (avoiding negative-scale backface culling).
  */
-function createChevronGeometry(): THREE.BufferGeometry {
+export function createChevronGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
-  // Pointing along +Z in local shape (since yaw = atan2(tan.x, tan.z))
-  shape.moveTo(-0.55, -1.1);
-  shape.lineTo(0.0, -0.55);
-  shape.lineTo(0.55, -1.1);
-  shape.lineTo(0.55, 0.55);
-  shape.lineTo(0.0, 1.15);
-  shape.lineTo(-0.55, 0.55);
+  // In XY before rotateX(-PI/2): shape.y = -z, so negative y points +Z (forward along sample yaw)
+  shape.moveTo(-0.62, 1.05);
+  shape.lineTo(0.0, 0.48);
+  shape.lineTo(0.62, 1.05);
+  shape.lineTo(0.62, -0.58);
+  shape.lineTo(0.0, -1.18);
+  shape.lineTo(-0.62, -0.58);
   shape.closePath();
 
   const geo = new THREE.ShapeGeometry(shape);
   geo.rotateX(-Math.PI / 2);
-  // rotateX(-PI/2) maps (x, y, 0) -> (x, 0, -y), so invert Z to keep tip pointing +Z
-  geo.scale(1, 1, -1);
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -71,7 +72,7 @@ export const RacingLine3D = memo(function RacingLine3D({ trackData }: RacingLine
     const cornersOnly = racingLineMode === 'corners';
 
     racingLine.samples.forEach((sample, idx) => {
-      dummy.position.set(sample.position.x, 0.178, sample.position.z);
+      dummy.position.set(sample.position.x, 0.18, sample.position.z);
       dummy.rotation.set(0, sample.yaw, 0);
       const visible = !cornersOnly || sample.isCorner;
       dummy.scale.set(visible ? 1 : 0, visible ? 1 : 0, visible ? 1 : 0);
@@ -145,4 +146,3 @@ export const RacingLine3D = memo(function RacingLine3D({ trackData }: RacingLine
     </instancedMesh>
   );
 });
-

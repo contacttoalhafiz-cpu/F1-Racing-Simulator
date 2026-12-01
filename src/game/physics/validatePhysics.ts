@@ -5,7 +5,12 @@ import {
   computeChaseCameraTransform,
   computeCockpitWorldTransform,
 } from '@/game/engine/CameraRig';
-import { buildMinimapProjection } from '@/features/race/CircuitMinimap';
+import {
+  buildMinimapProjection,
+  computeDynamicMinimapTransform,
+  shortestAngleDiffRad,
+} from '@/features/race/CircuitMinimap';
+import { createChevronGeometry } from '@/game/track/RacingLine3D';
 import { buildRacingLine, classifyRacingLineColor } from '@/game/track/RacingLineBuilder';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
@@ -718,6 +723,38 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
         proj.pitPath.startsWith('M ') &&
         proj.sectorMarkers.length === 3,
       detail: `viewBox=[${proj.viewBox}], sectors=${proj.sectorMarkers.length}`,
+    });
+  }
+
+  // 46. Racing line chevron geometry upward normals (no backface culling from above)
+  {
+    const geo = createChevronGeometry();
+    const norm = geo.attributes.normal;
+    let minNy = Infinity;
+    for (let i = 0; i < norm.count; i++) {
+      const ny = norm.getY(i);
+      if (ny < minNy) minNy = ny;
+    }
+    geo.dispose();
+    checks.push({
+      name: '46. Racing line chevron geometry upward normals (+Y)',
+      passed: norm.count > 0 && minNy > 0.99,
+      detail: `vertices=${norm.count}, minNormalY=${minNy.toFixed(4)}`,
+    });
+  }
+
+  // 47. Dynamic minimap coordinate transform, +/-180° wraparound & speed zoom
+  {
+    const tfLow = computeDynamicMinimapTransform(-200, 314.8, -Math.PI / 2, 0, 'heading-up', true, 1);
+    const tfHigh = computeDynamicMinimapTransform(100, 314.8, -Math.PI / 2, 85, 'heading-up', true, 1);
+    const wrapDiff = Math.abs(shortestAngleDiffRad(Math.PI - 0.05, -Math.PI + 0.05));
+    checks.push({
+      name: '47. Dynamic minimap zoom, heading-up & +/-180° wraparound',
+      passed:
+        tfLow.zoom > tfHigh.zoom &&
+        tfLow.rotationDeg === -90 &&
+        wrapDiff < 0.11,
+      detail: `zoomLow=${tfLow.zoom.toFixed(2)}, zoomHigh=${tfHigh.zoom.toFixed(2)}, rotDeg=${tfLow.rotationDeg.toFixed(1)}°, wrapDiff=${wrapDiff.toFixed(3)}rad`,
     });
   }
 

@@ -1,6 +1,10 @@
 import { liveCameraDebug } from '@/game/engine/CameraRig';
+import { buildRacingLine, classifyRacingLineColor } from '@/game/track/RacingLineBuilder';
+import { buildTrackData } from '@/game/track/TrackBuilder';
+import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import { liveSyncDiagnostics, useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useMemo } from 'react';
 
 const SHIFT_LEDS = [
   '#22c55e', '#22c55e', '#22c55e', '#22c55e', '#22c55e',
@@ -219,11 +223,30 @@ export function DrivingTelemetryCluster() {
 
 export function PhysicsDebugDrawer({ fps }: { fps: number }) {
   const developerMode = useSettingsStore((s) => s.developerMode);
+  const racingLineMode = useSettingsStore((s) => s.racingLineMode);
   const physicsDebugEnabled = useSessionStore((s) => s.physicsDebugEnabled);
   const telemetry = useSessionStore((s) => s.telemetry);
   const inspectionCamera = useSessionStore((s) => s.inspectionCamera);
 
+  const racingLine = useMemo(() => buildRacingLine(buildTrackData(TRACK_CONFIG)), []);
+
   if (!developerMode || !physicsDebugEnabled || !telemetry) return null;
+
+  // Find nearest racing line sample for live diagnostic readout
+  const [px, , pz] = telemetry.position;
+  let nearestSample = racingLine.samples[0];
+  let bestDistSq = Infinity;
+  for (const s of racingLine.samples) {
+    const dx = px - s.position.x;
+    const dz = pz - s.position.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      nearestSample = s;
+    }
+  }
+  const guidanceIdx = classifyRacingLineColor(telemetry.speedMs, nearestSample.targetSpeedMs, 0);
+  const guidanceLabels = ['GREEN (ACCEL)', 'YELLOW (LIFT)', 'ORANGE (BRAKE)', 'RED (HARD BRAKE)'];
 
   return (
     <aside className="test-session__physics-drawer" aria-label="Physics Debug Panel">
@@ -257,6 +280,9 @@ export function PhysicsDebugDrawer({ fps }: { fps: number }) {
             <div>Chase Heading: {(liveCameraDebug.cameraHeadingRad * 57.3).toFixed(1)}°</div>
           </>
         )}
+        <div>RL Mode: {racingLineMode.toUpperCase()} ({racingLine.samples.length} segs)</div>
+        <div>RL Elev/Rec: 0.18m / {(nearestSample.targetSpeedMs * 3.6).toFixed(0)} km/h</div>
+        <div>RL Guidance: {guidanceLabels[guidanceIdx]}</div>
       </div>
       <div className="test-session__wheel-table">
         {(['fl', 'fr', 'rl', 'rr'] as const).map((id) => {

@@ -8,6 +8,8 @@ import {
 import type { TransmissionMode } from '@/game/physics/types';
 
 export type RacingLineMode = 'full' | 'corners' | 'off';
+export type MinimapMode = 'dynamic' | 'full' | 'off';
+export type MinimapOrientation = 'heading-up' | 'fixed';
 
 export interface SettingsState {
   graphicsQuality: GraphicsQuality;
@@ -22,8 +24,14 @@ export interface SettingsState {
   speedometerVisible: boolean;
   timingPanelVisible: boolean;
   minimapVisible: boolean;
+  minimapMode: MinimapMode;
+  minimapOrientation: MinimapOrientation;
+  minimapAutoZoom: boolean;
+  minimapZoom: number;
   minimapSize: number;
   minimapOpacity: number;
+  minimapShowBackground: boolean;
+  minimapShowSectors: boolean;
   racingLineMode: RacingLineMode;
   racingLineOpacity: number;
   developerMode: boolean;
@@ -46,8 +54,14 @@ export interface SettingsState {
   setSpeedometerVisible: (visible: boolean) => void;
   setTimingPanelVisible: (visible: boolean) => void;
   setMinimapVisible: (visible: boolean) => void;
+  setMinimapMode: (mode: MinimapMode) => void;
+  setMinimapOrientation: (orientation: MinimapOrientation) => void;
+  setMinimapAutoZoom: (enabled: boolean) => void;
+  setMinimapZoom: (zoom: number) => void;
   setMinimapSize: (size: number) => void;
   setMinimapOpacity: (opacity: number) => void;
+  setMinimapShowBackground: (show: boolean) => void;
+  setMinimapShowSectors: (show: boolean) => void;
   setRacingLineMode: (mode: RacingLineMode) => void;
   setRacingLineOpacity: (opacity: number) => void;
   setDeveloperMode: (enabled: boolean) => void;
@@ -58,9 +72,22 @@ export interface SettingsState {
   setTcEnabled: (enabled: boolean) => void;
   setSteeringSensitivity: (sensitivity: number) => void;
   setCameraVibration: (vibration: number) => void;
+  resetMinimapDefaults: () => void;
   resetHudDefaults: () => void;
   resetDefaults: () => void;
 }
+
+const DEFAULT_MINIMAP_SETTINGS = {
+  minimapVisible: true,
+  minimapMode: 'dynamic' as MinimapMode,
+  minimapOrientation: 'heading-up' as MinimapOrientation,
+  minimapAutoZoom: true,
+  minimapZoom: 1.0,
+  minimapSize: 200,
+  minimapOpacity: 0.92,
+  minimapShowBackground: true,
+  minimapShowSectors: true,
+};
 
 const DEFAULT_HUD_SETTINGS = {
   hudVisible: true,
@@ -68,9 +95,7 @@ const DEFAULT_HUD_SETTINGS = {
   hudOpacity: 0.92,
   speedometerVisible: true,
   timingPanelVisible: true,
-  minimapVisible: true,
-  minimapSize: 190,
-  minimapOpacity: 0.9,
+  ...DEFAULT_MINIMAP_SETTINGS,
   racingLineMode: 'full' as RacingLineMode,
   racingLineOpacity: 0.85,
   developerMode: false,
@@ -120,10 +145,24 @@ export const useSettingsStore = create<SettingsState>()(
       setHudOpacity: (hudOpacity) => set({ hudOpacity: Math.max(0.4, Math.min(1.0, hudOpacity)) }),
       setSpeedometerVisible: (speedometerVisible) => set({ speedometerVisible }),
       setTimingPanelVisible: (timingPanelVisible) => set({ timingPanelVisible }),
-      setMinimapVisible: (minimapVisible) => set({ minimapVisible }),
-      setMinimapSize: (minimapSize) => set({ minimapSize: Math.max(130, Math.min(280, minimapSize)) }),
+      setMinimapVisible: (minimapVisible) =>
+        set({
+          minimapVisible,
+          minimapMode: minimapVisible ? 'dynamic' : 'off',
+        }),
+      setMinimapMode: (minimapMode) =>
+        set({
+          minimapMode,
+          minimapVisible: minimapMode !== 'off',
+        }),
+      setMinimapOrientation: (minimapOrientation) => set({ minimapOrientation }),
+      setMinimapAutoZoom: (minimapAutoZoom) => set({ minimapAutoZoom }),
+      setMinimapZoom: (minimapZoom) => set({ minimapZoom: Math.max(0.6, Math.min(2.0, minimapZoom)) }),
+      setMinimapSize: (minimapSize) => set({ minimapSize: Math.max(140, Math.min(280, minimapSize)) }),
       setMinimapOpacity: (minimapOpacity) =>
         set({ minimapOpacity: Math.max(0.35, Math.min(1.0, minimapOpacity)) }),
+      setMinimapShowBackground: (minimapShowBackground) => set({ minimapShowBackground }),
+      setMinimapShowSectors: (minimapShowSectors) => set({ minimapShowSectors }),
       setRacingLineMode: (racingLineMode) => set({ racingLineMode }),
       setRacingLineOpacity: (racingLineOpacity) =>
         set({ racingLineOpacity: Math.max(0.2, Math.min(1.0, racingLineOpacity)) }),
@@ -137,6 +176,7 @@ export const useSettingsStore = create<SettingsState>()(
         set({ steeringSensitivity: Math.max(0.4, Math.min(2.0, steeringSensitivity)) }),
       setCameraVibration: (cameraVibration) =>
         set({ cameraVibration: Math.max(0, Math.min(1, cameraVibration)) }),
+      resetMinimapDefaults: () => set(DEFAULT_MINIMAP_SETTINGS),
       resetHudDefaults: () => set(DEFAULT_HUD_SETTINGS),
       resetDefaults: () => set(DEFAULT_SETTINGS),
     }),
