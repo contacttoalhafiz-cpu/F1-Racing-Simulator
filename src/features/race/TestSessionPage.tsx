@@ -15,6 +15,7 @@ import {
 import { ROUTES } from '@/app/routes';
 import { Button } from '@/components/Button';
 import { GAME_CONFIG, type InspectionCameraMode, QUALITY_PRESETS } from '@/data/gameConfig';
+import { liveCameraDebug } from '@/game/engine/CameraRig';
 import { GameCanvas } from '@/game/engine/GameCanvas';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
@@ -338,6 +339,14 @@ export function TestSessionPage() {
               Pitch/Roll: {(telemetry.pitchRad * 57.3).toFixed(1)}° /{' '}
               {(telemetry.rollRad * 57.3).toFixed(1)}°
             </div>
+            {inspectionCamera === 'chase' && (
+              <>
+                <div>Chase Cfg/Horiz: {liveCameraDebug.configuredDistanceM.toFixed(2)}m / {liveCameraDebug.actualHorizontalDistanceM.toFixed(2)}m</div>
+                <div>Chase 3D/H: {liveCameraDebug.actual3dDistanceM.toFixed(2)}m / {liveCameraDebug.cameraHeightM.toFixed(2)}m</div>
+                <div>Chase FOV/Off: {liveCameraDebug.currentVerticalFovDeg.toFixed(1)}° / +{liveCameraDebug.speedOffsetM.toFixed(2)}m</div>
+                <div>Chase Heading: {(liveCameraDebug.cameraHeadingRad * 57.3).toFixed(1)}°</div>
+              </>
+            )}
           </div>
           <div className="test-session__wheel-table">
             {(['fl', 'fr', 'rl', 'rr'] as const).map((id) => {
@@ -362,7 +371,7 @@ export function TestSessionPage() {
         <div className="test-session__pause-overlay" role="dialog" aria-label="Simulation Paused">
           <div className="test-session__pause-card">
             <h2>SIMULATION PAUSED</h2>
-            <p>W/S: Throttle/Brake • A/D: Steer • Q/E: Shift • R: Reset • C: Camera</p>
+            <p>W/Up: Throttle • Space: Brake • S/Down: Reverse • A/D: Steer • Q/E: Shift • R: Reset • C: Camera</p>
             <div className="test-session__pause-actions">
               <Button variant="primary" size="md" onClick={() => setIsPaused(false)}>
                 Resume Driving

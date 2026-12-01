@@ -12,6 +12,7 @@ export interface SettingsState {
   shadowsEnabled: boolean;
   cockpitFov: number;
   chaseFov: number;
+  chaseFixedDistance: boolean;
   cockpitHeadMovement: boolean;
   hudVisible: boolean;
   hudScale: number;
@@ -26,6 +27,7 @@ export interface SettingsState {
   setShadowsEnabled: (enabled: boolean) => void;
   setCockpitFov: (fov: number) => void;
   setChaseFov: (fov: number) => void;
+  setChaseFixedDistance: (fixed: boolean) => void;
   setCockpitHeadMovement: (enabled: boolean) => void;
   setHudVisible: (visible: boolean) => void;
   setHudScale: (scale: number) => void;
@@ -44,6 +46,7 @@ const DEFAULT_SETTINGS = {
   shadowsEnabled: true,
   cockpitFov: GAME_CONFIG.defaultFov,
   chaseFov: GAME_CONFIG.defaultChaseFov,
+  chaseFixedDistance: false,
   cockpitHeadMovement: false,
   hudVisible: true,
   hudScale: 1.0,
@@ -76,6 +79,7 @@ export const useSettingsStore = create<SettingsState>()(
             Math.max(GAME_CONFIG.minFov, chaseFov),
           ),
         }),
+      setChaseFixedDistance: (chaseFixedDistance) => set({ chaseFixedDistance }),
       setCockpitHeadMovement: (cockpitHeadMovement) => set({ cockpitHeadMovement }),
       setHudVisible: (hudVisible) => set({ hudVisible }),
       setHudScale: (hudScale) => set({ hudScale: Math.max(0.75, Math.min(1.25, hudScale)) }),

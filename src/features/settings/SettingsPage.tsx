@@ -29,6 +29,7 @@ export function SettingsPage() {
     shadowsEnabled,
     cockpitFov,
     chaseFov,
+    chaseFixedDistance,
     cockpitHeadMovement,
     hudVisible,
     hudScale,
@@ -38,6 +39,7 @@ export function SettingsPage() {
     setShadowsEnabled,
     setCockpitFov,
     setChaseFov,
+    setChaseFixedDistance,
     setCockpitHeadMovement,
     setHudVisible,
     setHudScale,
@@ -203,6 +205,23 @@ export function SettingsPage() {
                   value={chaseFov}
                   onChange={(e) => setChaseFov(Number(e.target.value))}
                 />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Fixed-Distance Chase Camera</div>
+                  <div className="settings-row__hint">
+                    Lock chase camera at {4.8}m with zero speed-based offset or dynamic FOV
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={chaseFixedDistance}
+                    onChange={(e) => setChaseFixedDistance(e.target.checked)}
+                  />
+                  <span>{chaseFixedDistance ? 'Fixed' : 'Dynamic'}</span>
+                </label>
               </div>
 
               <div className="settings-row">

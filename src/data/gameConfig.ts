@@ -24,7 +24,7 @@ export const GAME_CONFIG = {
   sceneBackground: '#0f1218',
   /** Vertical FOV defaults in degrees (Three.js PerspectiveCamera uses vertical FOV). */
   defaultFov: 45,
-  defaultChaseFov: 50,
+  defaultChaseFov: 48,
   carInspectionFov: 55,
   trackInspectionFov: 60,
   minFov: 35,
@@ -53,7 +53,7 @@ export const GAME_CONFIG = {
       target: [0, -0.25, -17.84] as [number, number, number],
     },
     chase: {
-      position: [0, 1.95, 5.5] as [number, number, number],
+      position: [0, 1.88, 4.8] as [number, number, number],
       target: [0, 0.72, -6.5] as [number, number, number],
     },
     'car-inspection': {

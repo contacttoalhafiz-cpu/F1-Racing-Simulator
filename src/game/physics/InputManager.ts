@@ -17,9 +17,13 @@ function applyDeadzone(raw: number, deadzone = GAMEPAD_DEADZONE): number {
 }
 
 /**
- * Keyboard + Gamepad input controller with progressive steering buildup,
- * automatic return-to-centre, gamepad dead zones, and focus-loss safety.
- * Speed-dependent physical steering angle limits are applied inside VehiclePhysicsEngine.
+ * Keyboard + Gamepad input controller:
+ * - W / ArrowUp: Forward acceleration
+ * - S / ArrowDown: Reverse request
+ * - Space: Service brake
+ * - A / ArrowLeft, D / ArrowRight: Progressive steering
+ * - Q / E: Downshift / Upshift
+ * - R: Reset, C: Camera cycle, Escape: Pause/Resume
  */
 export class InputManager {
   private keys = new Set<string>();
@@ -28,6 +32,7 @@ export class InputManager {
 
   private smoothedThrottle = 0;
   private smoothedBrake = 0;
+  private smoothedReverse = 0;
   private keyboardSteer = 0;
   private outputSteer = 0;
 
@@ -56,6 +61,15 @@ export class InputManager {
         return;
       }
       const code = e.code;
+      if (
+        code === 'Space' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
       if (!e.repeat) {
         if (code === 'KeyE') this.callbacks.onUpshift?.();
         else if (code === 'KeyQ') this.callbacks.onDownshift?.();
@@ -74,6 +88,7 @@ export class InputManager {
       this.keys.clear();
       this.smoothedThrottle = 0;
       this.smoothedBrake = 0;
+      this.smoothedReverse = 0;
       this.keyboardSteer = 0;
       this.outputSteer = 0;
     };
@@ -82,7 +97,7 @@ export class InputManager {
       if (document.hidden) clearAll();
     };
 
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', clearAll);
     document.addEventListener('visibilitychange', onVisibility);
@@ -98,6 +113,7 @@ export class InputManager {
   public reset(): void {
     this.smoothedThrottle = 0;
     this.smoothedBrake = 0;
+    this.smoothedReverse = 0;
     this.keyboardSteer = 0;
     this.outputSteer = 0;
   }
@@ -106,23 +122,24 @@ export class InputManager {
     const clampedDt = Math.min(0.05, Math.max(0, dt));
 
     let targetThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
-    let targetBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
+    let targetReverse = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
+    let targetBrake = this.keys.has('Space') ? 1 : 0;
+
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
-    const kbTarget = left - right; // +1 = left, -1 = right
+    const kbTarget = left - right;
 
-    // Progressive keyboard steering buildup & faster return-to-centre
+    // Progressive keyboard steering buildup & crisp return-to-centre
     if (kbTarget !== 0) {
-      const buildRate = 3.4 * this.steeringSensitivity * clampedDt;
+      const buildRate = 4.2 * this.steeringSensitivity * clampedDt;
       if (Math.sign(kbTarget) !== Math.sign(this.keyboardSteer) && this.keyboardSteer !== 0) {
-        // Counter-steering crosses centre faster
-        this.keyboardSteer += Math.sign(kbTarget) * buildRate * 1.8;
+        this.keyboardSteer += Math.sign(kbTarget) * buildRate * 1.9;
       } else {
         this.keyboardSteer += kbTarget * buildRate;
       }
       this.keyboardSteer = Math.max(-1, Math.min(1, this.keyboardSteer));
     } else {
-      const returnStep = 6.2 * clampedDt;
+      const returnStep = 6.8 * clampedDt;
       if (Math.abs(this.keyboardSteer) <= returnStep) {
         this.keyboardSteer = 0;
       } else {
@@ -130,7 +147,7 @@ export class InputManager {
       }
     }
 
-    // Separate analog gamepad handling with strict dead zone
+    // Separate analog gamepad handling (RT = throttle, LT = brake, Y/Triangle = reverse)
     let gamepadSteer = 0;
     const gamepads =
       typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
@@ -139,8 +156,10 @@ export class InputManager {
       gamepadSteer = -applyDeadzone(gp.axes[0] ?? 0);
       const rt = applyDeadzone(gp.buttons[7]?.value ?? 0, 0.05);
       const lt = applyDeadzone(gp.buttons[6]?.value ?? 0, 0.05);
+      const revBtn = gp.buttons[3]?.pressed ? 1 : 0;
       if (rt > targetThrottle) targetThrottle = rt;
       if (lt > targetBrake) targetBrake = lt;
+      if (revBtn > targetReverse) targetReverse = revBtn;
 
       const rb = Boolean(gp.buttons[5]?.pressed);
       const lb = Boolean(gp.buttons[4]?.pressed);
@@ -150,23 +169,32 @@ export class InputManager {
       this.prevGamepadButtons[4] = lb;
     }
 
+    // Brake always takes priority over throttle/reverse
+    if (targetBrake > 0.05) {
+      targetThrottle = 0;
+      targetReverse = 0;
+    }
+
     const rawSteer =
       Math.abs(gamepadSteer) > Math.abs(this.keyboardSteer) ? gamepadSteer : this.keyboardSteer;
 
-    const pedalRate = Math.min(1, 12 * clampedDt);
-    const steerSmooth = Math.min(1, 18 * clampedDt);
+    const pedalRate = Math.min(1, 14 * clampedDt);
+    const steerSmooth = Math.min(1, 20 * clampedDt);
 
     this.smoothedThrottle += (targetThrottle - this.smoothedThrottle) * pedalRate;
     this.smoothedBrake += (targetBrake - this.smoothedBrake) * pedalRate;
+    this.smoothedReverse += (targetReverse - this.smoothedReverse) * pedalRate;
     this.outputSteer += (rawSteer - this.outputSteer) * steerSmooth;
 
     if (targetThrottle === 0 && this.smoothedThrottle < 0.004) this.smoothedThrottle = 0;
     if (targetBrake === 0 && this.smoothedBrake < 0.004) this.smoothedBrake = 0;
+    if (targetReverse === 0 && this.smoothedReverse < 0.004) this.smoothedReverse = 0;
     if (rawSteer === 0 && Math.abs(this.outputSteer) < 0.003) this.outputSteer = 0;
 
     return {
       throttle: this.smoothedThrottle,
       brake: this.smoothedBrake,
+      reverse: this.smoothedReverse,
       steer: Math.max(-1, Math.min(1, this.outputSteer)),
     };
   }

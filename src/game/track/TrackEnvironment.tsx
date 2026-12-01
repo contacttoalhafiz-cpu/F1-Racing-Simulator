@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { buildTrackData } from './TrackBuilder';
 import { TRACK_CONFIG } from './TrackConfig';
+import { generateValidatedTreeInstances } from './VegetationPlacement';
 
 const HORIZON_COLOR = '#bdd9f0';
 const ZENITH_COLOR = '#3b7dc4';
@@ -30,15 +32,6 @@ function createGrassTexture(): THREE.CanvasTexture {
   texture.repeat.set(70, 70);
   return texture;
 }
-
-const TREE_CLUSTERS: Array<[number, number]> = [
-  [-620, 310], [-560, 340], [-480, 360], [-360, 380], [-220, 390],
-  [260, 380], [390, 360], [520, 320], [640, 260], [690, 120],
-  [680, -90], [630, -240], [540, -390], [380, -450], [180, -440],
-  [-40, -450], [-240, -440], [-430, -410], [-610, -340], [-710, -220],
-  [-720, -60], [-680, 90], [-650, 220],
-  [-120, -110], [-75, -135], [140, -120], [190, -95], [220, 70],
-];
 
 const DISTANT_HILLS: Array<{ pos: [number, number, number]; scale: [number, number, number] }> = [
   { pos: [-1100, 0, -950], scale: [460, 120, 340] },
@@ -114,21 +107,12 @@ export function TrackEnvironment() {
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const canopyRef = useRef<THREE.InstancedMesh>(null);
 
-  const treeInstances = useMemo(() => {
-    const items: Array<{ x: number; z: number; scale: number }> = [];
-    TREE_CLUSTERS.forEach(([cx, cz], clusterIdx) => {
-      for (let j = 0; j < 5; j++) {
-        const angle = (clusterIdx * 1.7 + j * 1.25) % (Math.PI * 2);
-        const radius = 14 + ((j * 13 + clusterIdx * 7) % 28);
-        items.push({
-          x: cx + Math.cos(angle) * radius,
-          z: cz + Math.sin(angle) * radius,
-          scale: 0.85 + ((j + clusterIdx) % 4) * 0.22,
-        });
-      }
-    });
-    return items;
-  }, []);
+  const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
+
+  const treeInstances = useMemo(
+    () => generateValidatedTreeInstances(trackData),
+    [trackData],
+  );
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();

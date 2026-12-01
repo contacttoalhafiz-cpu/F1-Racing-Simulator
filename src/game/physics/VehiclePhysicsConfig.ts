@@ -7,7 +7,7 @@ import type { VehiclePhysicsParams } from './types';
  */
 export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
   massKg: 798,
-  yawInertiaKgM2: 1240,
+  yawInertiaKgM2: 1120,
   cgHeightMeters: VEHICLE_CONFIG.mounts.centreOfMassOffset[1],
   frontWeightBias: 0.47,
   wheelbaseMeters: VEHICLE_CONFIG.dimensions.wheelbaseMeters,
@@ -21,12 +21,12 @@ export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
   damperFrontNSPerM: 6400,
   damperRearNSPerM: 7100,
   dragAreaCdA: 1.02,
-  downforceAreaClA: 3.35,
-  frontAeroBalance: 0.44,
+  downforceAreaClA: 3.6,
+  frontAeroBalance: 0.45,
   rollingResistanceCoeff: 0.015,
-  maxBrakeForceN: 22000,
-  brakeBiasFront: 0.68,
-  maxSteerRad: THREE.MathUtils.degToRad(26),
+  maxBrakeForceN: 24000,
+  brakeBiasFront: 0.72,
+  maxSteerRad: THREE.MathUtils.degToRad(28),
   gearRatios: {
     [-1]: -2.9,
     0: 0,
@@ -50,15 +50,15 @@ export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
 
 /**
  * Speed-dependent steering limit table (km/h -> max front wheel angle in degrees).
- * Ensures parking maneuverability while preventing high-speed snap spins.
+ * Calibrated for Apex Valley Circuit hairpins, medium S-sections, and high-speed sweepers.
  */
 const STEER_LIMIT_CURVE: Array<[number, number]> = [
-  [0, 26.0],
-  [30, 20.0],
-  [60, 14.0],
-  [120, 7.5],
-  [200, 4.0],
-  [300, 2.5],
+  [0, 28.0],
+  [40, 21.0],
+  [80, 14.5],
+  [140, 9.5],
+  [220, 6.2],
+  [320, 4.2],
 ];
 
 export function getMaxSteerAngleRad(speedKmh: number): number {
@@ -72,6 +72,28 @@ export function getMaxSteerAngleRad(speedKmh: number): number {
     }
   }
   return THREE.MathUtils.degToRad(STEER_LIMIT_CURVE[STEER_LIMIT_CURVE.length - 1][1]);
+}
+
+/**
+ * Computes Ackermann inner/outer front wheel steering angles for a center steer angle.
+ * Positive centerSteerRad = turning left (+Y).
+ */
+export function getAckermannWheelAngles(
+  centerSteerRad: number,
+  wheelbase: number,
+  trackWidth: number,
+): { left: number; right: number } {
+  if (Math.abs(centerSteerRad) < 1e-4) {
+    return { left: 0, right: 0 };
+  }
+  const tanC = Math.tan(Math.abs(centerSteerRad));
+  const turnRadius = wheelbase / tanC;
+  const halfT = trackWidth * 0.5;
+  const inner = Math.atan2(wheelbase, Math.max(0.5, turnRadius - halfT));
+  const outer = Math.atan2(wheelbase, turnRadius + halfT);
+  return centerSteerRad > 0
+    ? { left: inner, right: outer }
+    : { left: -outer, right: -inner };
 }
 
 /**

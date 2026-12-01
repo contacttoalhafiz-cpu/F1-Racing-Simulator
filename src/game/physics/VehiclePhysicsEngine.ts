@@ -12,6 +12,7 @@ import type {
 } from './types';
 import {
   AV01_PHYSICS_PARAMS,
+  getAckermannWheelAngles,
   getEngineTorqueNm,
   getMaxSteerAngleRad,
 } from './VehiclePhysicsConfig';
@@ -20,6 +21,8 @@ const FIXED_DT = 1 / 120;
 const MAX_SUBSTEPS = 8;
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.225;
+const DIRECTION_SHIFT_THRESHOLD_KMH = 1.2;
+const MAX_REVERSE_SPEED_MS = 10.0; // 36 km/h
 
 type WheelId = 'fl' | 'fr' | 'rl' | 'rr';
 
@@ -27,9 +30,9 @@ const WHEEL_IDS: WheelId[] = ['fl', 'fr', 'rl', 'rr'];
 
 /**
  * Fixed-timestep (120 Hz) Formula vehicle physics simulation.
- * Computes forces from engine torque, 8-speed sequential transmission,
- * load-sensitive combined-slip tyres, 4-wheel suspension, aerodynamics,
- * and circuit surface/barrier interactions.
+ * Computes forces from engine torque, 8-speed sequential transmission + safe reverse,
+ * Ackermann steering, load-sensitive combined-slip tyres, 4-wheel suspension,
+ * aerodynamics, and circuit surface/barrier interactions.
  */
 export class VehiclePhysicsEngine {
   private params: VehiclePhysicsParams;
@@ -66,11 +69,10 @@ export class VehiclePhysicsEngine {
   private absEnabled = true;
   private tcEnabled = true;
   private shiftCooldown = 0;
-  private standstillBrakeTimer = 0;
 
   // Per-wheel state
   private wheels: Record<WheelId, WheelPhysicsState>;
-  private lastInputs: DriverInputs = { throttle: 0, brake: 0, steer: 0 };
+  private lastInputs: DriverInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
   private accumulator = 0;
   private lastDownforceN = 0;
   private lastDragN = 0;
@@ -135,7 +137,6 @@ export class VehiclePhysicsEngine {
     this.gear = 1;
     this.rpm = this.params.idleRpm;
     this.shiftCooldown = 0;
-    this.standstillBrakeTimer = 0;
     this.accumulator = 0;
     this.lastYawTorqueNm = 0;
     this.wheels = this.createInitialWheels();
@@ -152,6 +153,8 @@ export class VehiclePhysicsEngine {
 
   public upshift(): void {
     if (this.shiftCooldown > 0) return;
+    const speedKmh = this.getSpeedMs() * 3.6;
+    if (this.gear === -1 && speedKmh > DIRECTION_SHIFT_THRESHOLD_KMH) return;
     if (this.gear < 8) {
       this.gear += 1;
       this.shiftCooldown = 0.14;
@@ -160,6 +163,12 @@ export class VehiclePhysicsEngine {
 
   public downshift(): void {
     if (this.shiftCooldown > 0) return;
+    const speedKmh = this.getSpeedMs() * 3.6;
+    if (this.gear <= 0 && speedKmh > DIRECTION_SHIFT_THRESHOLD_KMH) return;
+    if (this.gear === 1 && speedKmh > DIRECTION_SHIFT_THRESHOLD_KMH) {
+      // Prevent shifting into N/R while moving forward at speed
+      return;
+    }
     if (this.gear > -1) {
       this.gear -= 1;
       this.shiftCooldown = 0.14;
@@ -178,16 +187,23 @@ export class VehiclePhysicsEngine {
       velX: this.velX,
       velZ: this.velZ,
       steerInput: this.lastInputs.steer,
-      steerAngleRad: this.wheels.fl.steerRad,
+      steerAngleRad: (this.wheels.fl.steerRad + this.wheels.fr.steerRad) * 0.5,
       wheels: this.wheels,
     };
   }
 
   public stepFrame(frameDt: number, inputs: DriverInputs): VehicleTelemetryState {
     const clampedDt = Math.min(0.05, Math.max(0, frameDt));
+    const brake = THREE.MathUtils.clamp(Number.isFinite(inputs.brake) ? inputs.brake : 0, 0, 1);
+    const hasBrake = brake > 0.05;
     const cleanInputs: DriverInputs = {
-      throttle: THREE.MathUtils.clamp(Number.isFinite(inputs.throttle) ? inputs.throttle : 0, 0, 1),
-      brake: THREE.MathUtils.clamp(Number.isFinite(inputs.brake) ? inputs.brake : 0, 0, 1),
+      throttle: hasBrake
+        ? 0
+        : THREE.MathUtils.clamp(Number.isFinite(inputs.throttle) ? inputs.throttle : 0, 0, 1),
+      brake,
+      reverse: hasBrake
+        ? 0
+        : THREE.MathUtils.clamp(Number.isFinite(inputs.reverse) ? inputs.reverse : 0, 0, 1),
       steer: THREE.MathUtils.clamp(Number.isFinite(inputs.steer) ? inputs.steer : 0, -1, 1),
     };
     this.lastInputs = cleanInputs;
@@ -229,7 +245,6 @@ export class VehiclePhysicsEngine {
     const rightX = cosY;
     const rightZ = -sinY;
 
-    // Vehicle-local velocities
     const vFwd = this.velX * fwdX + this.velZ * fwdZ;
     const vRight = this.velX * rightX + this.velZ * rightZ;
     const speedMs = Math.hypot(vFwd, vRight);
@@ -240,6 +255,7 @@ export class VehiclePhysicsEngine {
       speedMs < 0.04 &&
       Math.abs(this.yawRate) < 0.01 &&
       inputs.throttle < 0.01 &&
+      inputs.reverse < 0.01 &&
       inputs.brake < 0.01 &&
       Math.abs(inputs.steer) < 0.01
     ) {
@@ -261,22 +277,30 @@ export class VehiclePhysicsEngine {
       return;
     }
 
-    // Aerodynamics (speed-squared downforce and drag)
+    // Aerodynamics
     const downforceN = Math.max(0, 0.5 * AIR_DENSITY * p.downforceAreaClA * speedMs * speedMs);
     const dragN = Math.sign(vFwd) * 0.5 * AIR_DENSITY * p.dragAreaCdA * vFwd * vFwd;
     this.lastDownforceN = downforceN;
     this.lastDragN = Math.abs(dragN);
 
-    // Automatic transmission shifting
-    if (speedMs < 0.35 && inputs.brake > 0.7 && inputs.throttle < 0.05) {
-      this.standstillBrakeTimer += dt;
-    } else {
-      this.standstillBrakeTimer = 0;
-    }
-
+    // Safe direction & transmission state transitions
+    const isNearStandstill = speedKmh <= DIRECTION_SHIFT_THRESHOLD_KMH;
     if (this.transmissionMode === 'auto') {
       if (this.gear === 0) this.gear = 1;
-      if (
+
+      // Forward -> Reverse only when nearly stationary
+      if (inputs.reverse > 0.1 && isNearStandstill && this.gear >= 0 && this.shiftCooldown === 0) {
+        this.gear = -1;
+        this.shiftCooldown = 0.25;
+      } else if (
+        inputs.throttle > 0.1 &&
+        isNearStandstill &&
+        this.gear === -1 &&
+        this.shiftCooldown === 0
+      ) {
+        this.gear = 1;
+        this.shiftCooldown = 0.25;
+      } else if (
         this.gear > 0 &&
         this.rpm >= p.shiftUpRpm &&
         this.gear < 8 &&
@@ -288,12 +312,33 @@ export class VehiclePhysicsEngine {
       } else if (this.gear > 1 && this.rpm <= p.shiftDownRpm && this.shiftCooldown === 0) {
         this.gear -= 1;
         this.shiftCooldown = 0.18;
-      } else if (this.gear === 1 && this.standstillBrakeTimer > 0.65 && this.shiftCooldown === 0) {
-        this.gear = -1;
-        this.shiftCooldown = 0.4;
-      } else if (this.gear === -1 && vFwd > -0.5 && inputs.throttle > 0.4) {
-        this.gear = 1;
       }
+    } else {
+      // Manual mode: allow S/Down to engage reverse only at standstill
+      if (inputs.reverse > 0.1 && isNearStandstill && this.gear === 0 && this.shiftCooldown === 0) {
+        this.gear = -1;
+        this.shiftCooldown = 0.25;
+      }
+    }
+
+    // Active pedal demand depends on engaged gear direction
+    let activeThrottle = 0;
+    if (this.gear === -1) {
+      // Reverse gear: only S/reverse drives backward, capped at 36 km/h
+      if (inputs.reverse > 0.05 && vFwd > -MAX_REVERSE_SPEED_MS) {
+        const revLimiterFade = THREE.MathUtils.clamp(
+          (MAX_REVERSE_SPEED_MS + vFwd) / 2.0,
+          0,
+          1,
+        );
+        activeThrottle = inputs.reverse * 0.65 * revLimiterFade;
+      }
+    } else if (this.gear > 0) {
+      // Forward gears: only W/throttle drives forward
+      activeThrottle = inputs.throttle;
+    } else {
+      // Neutral free revving
+      activeThrottle = Math.max(inputs.throttle, inputs.reverse);
     }
 
     // Engine RPM & torque calculation
@@ -301,8 +346,8 @@ export class VehiclePhysicsEngine {
     const totalRatio = gearRatio * p.finalDriveRatio;
     const rearWheelOmega = (this.wheels.rl.angularVelocityRadS + this.wheels.rr.angularVelocityRadS) * 0.5;
 
-    let throttleEff = inputs.throttle;
-    if (this.tcEnabled && speedMs > 2.0) {
+    let throttleEff = activeThrottle;
+    if (this.tcEnabled && speedMs > 2.0 && this.gear > 0) {
       const maxRearSlip = Math.max(this.wheels.rl.slipRatio, this.wheels.rr.slipRatio);
       if (maxRearSlip > 0.14) {
         const excess = Math.min(1, (maxRearSlip - 0.14) / 0.22);
@@ -333,7 +378,7 @@ export class VehiclePhysicsEngine {
 
     const driveAxleTorqueNm = this.gear === 0 ? 0 : engineTorqueNm * totalRatio * 0.92;
 
-    // Weight distribution + longitudinal/lateral load transfer
+    // Weight distribution + load transfer
     const staticTotalWeight = p.massKg * GRAVITY;
     const staticFrontLoad = staticTotalWeight * p.frontWeightBias + downforceN * p.frontAeroBalance;
     const staticRearLoad =
@@ -349,9 +394,14 @@ export class VehiclePhysicsEngine {
       (p.massKg * this.latAccel * p.cgHeightMeters * (1 - p.frontWeightBias)) /
       p.rearTrackWidthMeters;
 
-    // Speed-dependent steering angle limit
+    // Speed-dependent Ackermann steering angles
     const maxSteerAtSpeed = getMaxSteerAngleRad(speedKmh);
-    const steerAngle = inputs.steer * maxSteerAtSpeed;
+    const centerSteer = inputs.steer * maxSteerAtSpeed;
+    const ackermann = getAckermannWheelAngles(
+      centerSteer,
+      p.wheelbaseMeters,
+      p.frontTrackWidthMeters,
+    );
 
     let sumFx = -dragN;
     let sumFz = 0;
@@ -363,9 +413,8 @@ export class VehiclePhysicsEngine {
       const wCfg = VEHICLE_CONFIG.wheels[id];
       const wState = this.wheels[id];
 
-      // Transform wheel mount to world XZ
       const lx = wCfg.position[0];
-      const lz = wCfg.position[2]; // negative = front, positive = rear
+      const lz = wCfg.position[2];
       const wx = this.posX + lx * rightX - lz * fwdX;
       const wz = this.posZ + lx * rightZ - lz * fwdZ;
 
@@ -373,7 +422,6 @@ export class VehiclePhysicsEngine {
       wState.surface = surf.surface;
       avgGroundHeight += surf.groundHeight * 0.25;
 
-      // Normal load per wheel
       const sideSign = wCfg.isLeft ? -1 : 1;
       const baseLoad = wCfg.isFront
         ? frontAxleLoad * 0.5 + sideSign * latTransferFront
@@ -382,64 +430,56 @@ export class VehiclePhysicsEngine {
       wState.normalLoadN = normalLoadN;
       wState.inContact = normalLoadN > 50;
 
-      // Suspension compression
       const stiffness = wCfg.isFront ? p.springStiffnessFrontNPerM : p.springStiffnessRearNPerM;
       const targetComp = Math.min(p.suspensionTravelMeters, normalLoadN / stiffness);
       wState.compressionMeters += (targetComp - wState.compressionMeters) * Math.min(1, 22 * dt);
       avgCompression += wState.compressionMeters * 0.25;
 
-      // Wheel velocity in vehicle-local frame:
-      // omega x r = (0, yawRate, 0) x (lx, 0, lz) = (yawRate * lz, 0, -yawRate * lx)
-      // Forward (-Z) component = vFwd + yawRate * lx
-      // Right (+X) component   = vRight + yawRate * lz
+      // Wheel velocity in vehicle-local frame: omega x r = (yawRate * lz, 0, -yawRate * lx)
       const vWheelFwd = vFwd + this.yawRate * lx;
       const vWheelRight = vRight + this.yawRate * lz;
 
-      const wheelSteer = wCfg.isFront ? steerAngle : 0;
+      const wheelSteer = wCfg.isFront ? (wCfg.isLeft ? ackermann.left : ackermann.right) : 0;
       wState.steerRad = wheelSteer;
 
-      // Project wheel velocity into wheel-aligned frame (rotated by wheelSteer around +Y)
       const cosS = Math.cos(wheelSteer);
       const sinS = Math.sin(wheelSteer);
       const vLong = vWheelFwd * cosS - vWheelRight * sinS;
       const vLat = vWheelFwd * sinS + vWheelRight * cosS;
 
-      // Regularized longitudinal slip ratio
+      // Longitudinal slip ratio
       const wheelSurfaceSpeed = wState.angularVelocityRadS * p.tyreRadiusMeters;
       const slipDenom = Math.max(2.0, Math.abs(vLong), Math.abs(wheelSurfaceSpeed));
       const slipRatio = THREE.MathUtils.clamp((wheelSurfaceSpeed - vLong) / slipDenom, -1, 1);
       wState.slipRatio = slipRatio;
 
-      // Wheel drive & brake torques with progressive ABS slip modulation
+      // Wheel drive & service brake torques
       const driveTorque = wCfg.isFront ? 0 : driveAxleTorqueNm * 0.5;
       const brakeBias = wCfg.isFront ? p.brakeBiasFront : 1 - p.brakeBiasFront;
       let brakeForceTarget = inputs.brake * p.maxBrakeForceN * brakeBias * 0.5;
 
-      if (this.absEnabled && inputs.brake > 0.1 && speedMs > 3 && slipRatio < -0.06) {
-        const absScale = Math.max(0.05, 1 - ((-slipRatio - 0.06) / 0.12) * 0.95);
+      if (this.absEnabled && inputs.brake > 0.1 && speedMs > 3 && Math.abs(slipRatio) > 0.1) {
+        const absScale = Math.max(0.28, 1 - ((Math.abs(slipRatio) - 0.1) / 0.14) * 0.72);
         brakeForceTarget *= absScale;
       }
 
       const rollingForce =
         Math.sign(vLong) * p.rollingResistanceCoeff * surf.rollingResistanceMultiplier * normalLoadN;
 
-      // Regularized lateral slip angle with smooth low-speed fade-in
+      // Lateral slip angle & crisp Formula slick cornering stiffness
       const wheelSpeed = Math.hypot(vLong, vLat);
-      const lowSpeedFade = Math.min(1, wheelSpeed / 1.8);
-      const slipAngle = Math.atan2(vLat, Math.max(1.8, Math.abs(vLong)));
+      const lowSpeedFade = Math.min(1, wheelSpeed / 1.5);
+      const slipAngle = Math.atan2(vLat, Math.max(1.5, Math.abs(vLong)));
       wState.slipAngleRad = slipAngle;
 
-      // Load-sensitive grip with mild rear-bias stability (prevents snap oversteer)
-      const loadSensitivity = Math.max(0.8, 1.08 - 0.00004 * normalLoadN);
-      const axleGripBalance = wCfg.isFront ? 0.96 : 1.06;
-      const muPeak = 1.82 * surf.frictionMultiplier * loadSensitivity * axleGripBalance;
+      const loadSensitivity = Math.max(0.82, 1.1 - 0.000038 * normalLoadN);
+      const axleGripBalance = wCfg.isFront ? 1.0 : 1.04;
+      const muPeak = 1.88 * surf.frictionMultiplier * loadSensitivity * axleGripBalance;
       const maxGripN = normalLoadN * muPeak;
 
-      // Smooth tyre force curves
-      const rawFx = maxGripN * Math.sin(1.38 * Math.atan(10.0 * slipRatio));
-      const rawFy = -maxGripN * lowSpeedFade * Math.sin(1.34 * Math.atan(8.2 * slipAngle));
+      const rawFx = maxGripN * Math.sin(1.42 * Math.atan(10.5 * slipRatio));
+      const rawFy = -maxGripN * lowSpeedFade * Math.sin(1.42 * Math.atan(12.5 * slipAngle));
 
-      // Combined-slip friction ellipse clamping
       const combinedMag = Math.hypot(rawFx, rawFy);
       const scale = combinedMag > maxGripN && combinedMag > 1e-6 ? maxGripN / combinedMag : 1;
       const fWheelLong = rawFx * scale - rollingForce;
@@ -451,11 +491,10 @@ export class VehiclePhysicsEngine {
         inputs.brake > 0.25 &&
         Math.abs(wheelSurfaceSpeed) < Math.abs(vLong) * 0.35 &&
         speedMs > 3.5;
-      wState.spinning = throttleEff > 0.35 && slipRatio > 0.22;
+      wState.spinning = throttleEff > 0.35 && Math.abs(slipRatio) > 0.22;
 
-      // Update wheel angular velocity
       const brakeSign =
-        Math.abs(wState.angularVelocityRadS) > 0.5 ? Math.sign(wState.angularVelocityRadS) : 0;
+        Math.abs(wState.angularVelocityRadS) > 0.15 ? Math.sign(wState.angularVelocityRadS) : 0;
       const brakeTorque = brakeForceTarget * p.tyreRadiusMeters * brakeSign;
       const reactionTorque = fWheelLong * p.tyreRadiusMeters;
       const netWheelTorque = driveTorque - reactionTorque - brakeTorque;
@@ -466,23 +505,19 @@ export class VehiclePhysicsEngine {
       }
       wState.rotationRad -= wState.angularVelocityRadS * dt;
 
-      // Rotate wheel forces back to vehicle-local frame
       const fCarFwd = fWheelLong * cosS + fWheelLat * sinS;
       const fCarRight = -fWheelLong * sinS + fWheelLat * cosS;
 
       sumFx += fCarFwd;
       sumFz += fCarRight;
-
-      // Yaw torque around CG (+Y): tau_y = lz * fCarRight + lx * fCarFwd
       sumYawTorque += lx * fCarFwd + lz * fCarRight;
     }
 
-    // Subtle aerodynamic/chassis yaw damping for high-speed stability
-    const yawDampingTorque = -this.yawRate * (120 + speedMs * 4.5);
+    // Minimal chassis/aero yaw damping (tyres provide natural cornering damping)
+    const yawDampingTorque = -this.yawRate * (25 + speedMs * 0.8);
     const totalYawTorque = sumYawTorque + yawDampingTorque;
     this.lastYawTorqueNm = totalYawTorque;
 
-    // Integrate vehicle-local accelerations to world velocity
     const aFwd = sumFx / p.massKg;
     const aRight = sumFz / p.massKg;
     this.longAccel = aFwd;
@@ -494,14 +529,14 @@ export class VehiclePhysicsEngine {
     this.velX += aWorldX * dt;
     this.velZ += aWorldZ * dt;
 
-    if (speedMs < 0.35 && inputs.throttle < 0.05 && inputs.brake > 0.1) {
+    if (speedMs < 0.65 && activeThrottle < 0.05 && inputs.brake > 0.1) {
       this.velX = 0;
       this.velZ = 0;
       this.yawRate = 0;
     }
 
     this.yawRate += (totalYawTorque / p.yawInertiaKgM2) * dt;
-    if (speedMs < 1.0 && Math.abs(steerAngle) < 0.01) {
+    if (speedMs < 1.0 && Math.abs(centerSteer) < 0.01) {
       this.yawRate *= 0.92;
     }
 

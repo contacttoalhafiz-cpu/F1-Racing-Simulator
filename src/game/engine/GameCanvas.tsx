@@ -110,9 +110,9 @@ export function GameCanvas({ children }: GameCanvasProps) {
             setEngineStatus('ready');
           }}
         >
-          <CameraRig />
           <SceneLighting />
           <Track />
+          <CameraRig />
           {children}
         </Canvas>
       </CanvasErrorBoundary>

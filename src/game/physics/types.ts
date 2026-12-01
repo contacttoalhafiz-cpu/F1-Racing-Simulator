@@ -39,6 +39,7 @@ export interface VehiclePhysicsParams {
 export interface DriverInputs {
   throttle: number;
   brake: number;
+  reverse: number;
   steer: number;
 }
 
