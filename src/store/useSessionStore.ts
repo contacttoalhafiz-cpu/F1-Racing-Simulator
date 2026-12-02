@@ -4,6 +4,7 @@ import type { VehicleTelemetryState } from '@/game/physics/types';
 import type { AIDebugTelemetry } from '@/game/ai/AITelemetry';
 import type { MinimapCompetitorDot } from '@/game/ai/AIManager';
 import type { RaceStandingEntry } from '@/game/race/RacePositionTracker';
+import type { RaceSessionSnapshot } from '@/game/race/RaceSessionController';
 import type { CockpitDebugOverrides } from '@/game/vehicle/types';
 
 export type EngineStatus = 'idle' | 'initializing' | 'ready' | 'error';
@@ -86,6 +87,8 @@ export interface SessionState {
   standings: RaceStandingEntry[];
   minimapOpponents: MinimapCompetitorDot[];
   aiDebugList: AIDebugTelemetry[];
+  raceSnapshot: RaceSessionSnapshot | null;
+  skipCinematicSignal: number;
   resetSignal: number;
   setEngineStatus: (status: EngineStatus, errorMessage?: string | null) => void;
   setInspectionCamera: (mode: InspectionCameraMode) => void;
@@ -102,6 +105,8 @@ export interface SessionState {
     minimapOpponents: MinimapCompetitorDot[],
     aiDebugList: AIDebugTelemetry[],
   ) => void;
+  setRaceSnapshot: (snapshot: RaceSessionSnapshot | null) => void;
+  triggerSkipCinematic: () => void;
   triggerVehicleReset: () => void;
   resetSession: () => void;
 }
@@ -121,6 +126,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   standings: [],
   minimapOpponents: [],
   aiDebugList: [],
+  raceSnapshot: null,
+  skipCinematicSignal: 0,
   resetSignal: 0,
   setEngineStatus: (engineStatus, errorMessage = null) =>
     set({ engineStatus, errorMessage }),
@@ -135,6 +142,9 @@ export const useSessionStore = create<SessionState>((set) => ({
   setTelemetry: (telemetry) => set({ telemetry }),
   setRaceState: (standings, minimapOpponents, aiDebugList) =>
     set({ standings, minimapOpponents, aiDebugList }),
+  setRaceSnapshot: (raceSnapshot) => set({ raceSnapshot }),
+  triggerSkipCinematic: () =>
+    set((s) => ({ skipCinematicSignal: s.skipCinematicSignal + 1 })),
   triggerVehicleReset: () => set((s) => ({ resetSignal: s.resetSignal + 1 })),
   resetSession: () =>
     set({
@@ -150,5 +160,6 @@ export const useSessionStore = create<SessionState>((set) => ({
       standings: [],
       minimapOpponents: [],
       aiDebugList: [],
+      raceSnapshot: null,
     }),
 }));

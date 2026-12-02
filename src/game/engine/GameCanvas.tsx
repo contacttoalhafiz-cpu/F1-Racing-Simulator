@@ -43,6 +43,7 @@ class CanvasErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
 }
 
 export interface GameCanvasProps {
+  sessionMode?: 'free-practice' | 'quick-race';
   children?: ReactNode;
 }
 
@@ -50,7 +51,10 @@ export interface GameCanvasProps {
  * Reusable React Three Fiber canvas wrapper with responsive resizing,
  * configurable DPR/quality, WebGL context loss handling, and clean unmount.
  */
-export const GameCanvas = memo(function GameCanvas({ children }: GameCanvasProps) {
+export const GameCanvas = memo(function GameCanvas({
+  sessionMode = 'free-practice',
+  children,
+}: GameCanvasProps) {
   const graphicsQuality = useSettingsStore((state) => state.graphicsQuality);
   const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
@@ -111,7 +115,7 @@ export const GameCanvas = memo(function GameCanvas({ children }: GameCanvasProps
           }}
         >
           <SceneLighting />
-          <Track />
+          <Track sessionMode={sessionMode} />
           <CameraRig />
           {children}
         </Canvas>

@@ -33,6 +33,7 @@ import {
 import { AI_DRIVER_ROSTER } from '@/game/ai/AIConfig';
 import { AIDriver } from '@/game/ai/AIDriver';
 import { AIManager } from '@/game/ai/AIManager';
+import { RaceSessionController } from '@/game/race/RaceSessionController';
 import { InputManager } from './InputManager';
 import { TrackCollision } from './TrackCollision';
 import type { DriverInputs } from './types';
@@ -1861,6 +1862,144 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
       name: '84. 11-car pack racecraft stability (zero severe collisions/off-track)',
       passed: severe === 0 && offTrack === 0,
       detail: `severe=${severe}, offTrack=${offTrack}`,
+    });
+  }
+
+  // 85. Quick Race 5-light sequence, randomized delay, and skip cinematic preservation
+  {
+    const ctrl = new RaceSessionController(3, true, 2026);
+    const meta = new Map<string, { teamName: string }>();
+    ctrl.registerAiReactions([{ id: 'ai-01', reactionSpeed: 0.9 }], 50);
+    // Skip cinematic -> must enter PLAYER_CAMERA_TRANSITION, NOT skip lights
+    ctrl.skipCinematic();
+    const afterSkip = ctrl.getSnapshot().phase;
+    let maxLit = 0;
+    let lightsOutSeen = false;
+    for (let i = 0; i < 12 * 60; i++) {
+      const s = ctrl.step(1 / 60, [], meta);
+      if (s.litCount > maxLit) maxLit = s.litCount;
+      if (s.lightsOut) {
+        lightsOutSeen = true;
+        break;
+      }
+    }
+    checks.push({
+      name: '85. Quick Race 5-light start sequence & skip-cinematic safety',
+      passed:
+        afterSkip === 'PLAYER_CAMERA_TRANSITION' &&
+        maxLit === 5 &&
+        lightsOutSeen &&
+        ctrl.getSnapshot().litCount === 0,
+      detail: `afterSkip=${afterSkip}, maxLit=${maxLit}, lightsOut=${lightsOutSeen}, delay=${ctrl.getSnapshot().lightsOutDelaySec.toFixed(2)}s`,
+    });
+  }
+
+  // 86. Pre-start grid hold allows engine revving while locking chassis stationary
+  {
+    const engine = new VehiclePhysicsEngine(trackData);
+    const startPos = engine.stepFrame(0, ZERO_INPUTS).rawPosition;
+    engine.setGridHold(true);
+    let revTel = engine.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+    for (let i = 0; i < 60; i++) {
+      revTel = engine.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+    }
+    const movedWhileHeld = Math.hypot(
+      revTel.rawPosition[0] - startPos[0],
+      revTel.rawPosition[2] - startPos[2],
+    );
+    engine.setGridHold(false);
+    let launchTel = revTel;
+    for (let i = 0; i < 120; i++) {
+      launchTel = engine.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+    }
+    checks.push({
+      name: '86. Pre-start grid hold locks chassis while allowing engine revving',
+      passed:
+        movedWhileHeld < 1e-4 &&
+        revTel.rpm > 8000 &&
+        launchTel.speedKmh > 60,
+      detail: `heldMove=${movedWhileHeld.toFixed(5)}m, heldRpm=${Math.round(revTel.rpm)}, postLaunch=${launchTel.speedKmh.toFixed(1)}km/h`,
+    });
+  }
+
+  // 87. Quick Race pause/resume & restart lifecycle
+  {
+    const ctrl = new RaceSessionController(3, false, 77);
+    const meta = new Map<string, { teamName: string }>();
+    for (let i = 0; i < 10 * 60; i++) ctrl.step(1 / 60, [], meta);
+    const tBeforePause = ctrl.getSnapshot().raceElapsedSec;
+    ctrl.setPaused(true);
+    for (let i = 0; i < 120; i++) ctrl.step(1 / 60, [], meta);
+    const tDuringPause = ctrl.getSnapshot().raceElapsedSec;
+    ctrl.setPaused(false);
+    ctrl.step(0.5, [], meta);
+    const tAfterResume = ctrl.getSnapshot().raceElapsedSec;
+    ctrl.reset(3, false, 77);
+    const tAfterReset = ctrl.getSnapshot().raceElapsedSec;
+    checks.push({
+      name: '87. Quick Race pause/resume clock freeze & restart reset',
+      passed:
+        tBeforePause > 0 &&
+        tDuringPause === tBeforePause &&
+        tAfterResume > tDuringPause &&
+        tAfterReset === 0 &&
+        !ctrl.getSnapshot().lightsOut,
+      detail: `before=${tBeforePause.toFixed(2)}s, paused=${tDuringPause.toFixed(2)}s, resumed=${tAfterResume.toFixed(2)}s, reset=${tAfterReset.toFixed(2)}s`,
+    });
+  }
+
+  // 88. Quick Race completion & official classification generation
+  {
+    const ctrl = new RaceSessionController(3, false, 99);
+    const meta = new Map<string, { teamName: string }>([['ai-01', { teamName: 'Apex Red Racing' }]]);
+    for (let i = 0; i < 10 * 60; i++) ctrl.step(1 / 60, [], meta);
+    const standings = [
+      {
+        position: 1,
+        id: 'ai-01',
+        abbr: 'VER',
+        name: 'Lukas Vance',
+        number: 3,
+        teamColor: '#1e3a8a',
+        isPlayer: false,
+        lapNumber: 4,
+        completedLaps: 3,
+        trackDistanceM: 12,
+        totalProgressM: 12000,
+        gapToLeaderSec: 0,
+        intervalSec: 0,
+        bestLapTimeSec: 85.5,
+      },
+      {
+        position: 2,
+        id: 'player',
+        abbr: 'YOU',
+        name: 'Player',
+        number: 1,
+        teamColor: '#e10600',
+        isPlayer: true,
+        lapNumber: 3,
+        completedLaps: 2,
+        trackDistanceM: 3500,
+        totalProgressM: 11500,
+        gapToLeaderSec: 10.4,
+        intervalSec: 10.4,
+        bestLapTimeSec: 87.2,
+      },
+    ];
+    for (let i = 0; i < 4 * 60; i++) {
+      ctrl.step(1 / 60, standings, meta);
+    }
+    const snap = ctrl.getSnapshot();
+    checks.push({
+      name: '88. Quick Race checkered flag & official results classification',
+      passed:
+        snap.checkeredFlag &&
+        snap.phase === 'RESULTS' &&
+        snap.results.length === 2 &&
+        snap.results[0].position === 1 &&
+        snap.results[1].isPlayer,
+      detail: `phase=${snap.phase}, results=${snap.results.length}, winner=${snap.results[0]?.abbr}`,
     });
   }
 

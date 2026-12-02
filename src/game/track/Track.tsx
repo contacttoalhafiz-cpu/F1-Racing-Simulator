@@ -17,9 +17,12 @@ import {
   useSessionStore,
 } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useQuickRaceStore } from '@/store/useQuickRaceStore';
 import { audioManager } from '@/game/audio/AudioManager';
+import { RaceSessionController } from '@/game/race/RaceSessionController';
 import { PitLane } from './PitLane';
 import { RacingLine3D } from './RacingLine3D';
+import { StartLightsGantry } from './StartLightsGantry';
 import { TrackBarriers } from './TrackBarriers';
 import { buildTrackData } from './TrackBuilder';
 import { TRACK_CONFIG } from './TrackConfig';
@@ -44,14 +47,20 @@ const CAMERA_CYCLE_ORDER: InspectionCameraMode[] = [
  *   4. Apply vehicle transforms -> 5. updateMatrixWorld -> 6. Update camera ->
  *   7. Auxiliary displays & diagnostics -> 8. Throttled HUD telemetry.
  */
-export const Track = memo(function Track() {
+export interface TrackProps {
+  sessionMode?: 'free-practice' | 'quick-race';
+}
+
+export const Track = memo(function Track({ sessionMode = 'free-practice' }: TrackProps) {
   const trackData = useMemo(() => buildTrackData(TRACK_CONFIG), []);
   const carRef = useRef<VehicleRigRefs>(null);
 
   const isPaused = useSessionStore((s) => s.isPaused);
   const resetSignal = useSessionStore((s) => s.resetSignal);
+  const skipCinematicSignal = useSessionStore((s) => s.skipCinematicSignal);
   const setTelemetry = useSessionStore((s) => s.setTelemetry);
   const setRaceState = useSessionStore((s) => s.setRaceState);
+  const setRaceSnapshot = useSessionStore((s) => s.setRaceSnapshot);
   const setIsPaused = useSessionStore((s) => s.setIsPaused);
   const setInspectionCamera = useSessionStore((s) => s.setInspectionCamera);
 
@@ -85,6 +94,26 @@ export const Track = memo(function Track() {
       }),
     [trackData],
   );
+  const qrConfig = useQuickRaceStore();
+  const raceController = useMemo(() => {
+    if (sessionMode !== 'quick-race') return null;
+    const ctrl = new RaceSessionController(
+      useQuickRaceStore.getState().laps,
+      useQuickRaceStore.getState().cinematicIntroEnabled,
+    );
+    ctrl.onLightLit = () => audioManager.playStartLightCue();
+    ctrl.onLightsOut = () => audioManager.playLightsOutCue();
+    return ctrl;
+  }, [sessionMode]);
+  const aiMetaMap = useMemo(() => {
+    const map = new Map<string, { teamName: string }>();
+    for (const opp of aiManager.getOpponents()) {
+      map.set(opp.driver.profile.id, { teamName: opp.driver.profile.teamName });
+    }
+    return map;
+  }, [aiManager]);
+  const cineTargetPosRef = useRef(new THREE.Vector3());
+  const cineLookRef = useRef(new THREE.Vector3());
   const aiCarRefs = useRef<Array<VehicleRigRefs | null>>([]);
   const inputManager = useMemo(() => new InputManager(), []);
   const hudTimerRef = useRef(0);
@@ -185,6 +214,32 @@ export const Track = memo(function Track() {
   ]);
 
   useEffect(() => {
+    if (!raceController) return;
+    raceController.registerAiReactions(
+      aiManager.getOpponents().map((o) => ({
+        id: o.driver.profile.id,
+        reactionSpeed: o.driver.profile.reactionSpeed,
+      })),
+      aiDifficulty,
+    );
+    setInspectionCamera(qrConfig.startingCamera);
+    setRaceSnapshot(raceController.getSnapshot());
+  }, [raceController, aiManager, aiDifficulty, qrConfig.startingCamera, setInspectionCamera, setRaceSnapshot]);
+
+  useEffect(() => {
+    if (skipCinematicSignal > 0 && raceController) {
+      raceController.skipCinematic();
+      setRaceSnapshot(raceController.getSnapshot());
+    }
+  }, [skipCinematicSignal, raceController, setRaceSnapshot]);
+
+  useEffect(() => {
+    if (raceController) {
+      raceController.setPaused(isPaused);
+    }
+  }, [isPaused, raceController]);
+
+  useEffect(() => {
     if (resetSignal > 0) {
       const pSpawn = aiManager.getPlayerSpawn();
       physics.setGridSpawn(pSpawn.position, pSpawn.rotationY);
@@ -192,8 +247,19 @@ export const Track = memo(function Track() {
       aiManager.resetAll();
       inputManager.reset();
       chaseStateRef.current.initialized = false;
+      if (raceController) {
+        raceController.reset(qrConfig.laps, qrConfig.cinematicIntroEnabled);
+        raceController.registerAiReactions(
+          aiManager.getOpponents().map((o) => ({
+            id: o.driver.profile.id,
+            reactionSpeed: o.driver.profile.reactionSpeed,
+          })),
+          aiDifficulty,
+        );
+        setRaceSnapshot(raceController.getSnapshot());
+      }
     }
-  }, [physics, aiManager, inputManager, resetSignal]);
+  }, [physics, aiManager, inputManager, resetSignal, raceController, qrConfig.laps, qrConfig.cinematicIntroEnabled, aiDifficulty, setRaceSnapshot]);
 
   useEffect(() => {
     inputManager.setCallbacks({
@@ -260,9 +326,20 @@ export const Track = memo(function Track() {
     // 1. Read input
     const inputs = inputManager.sample(delta, physics.getSpeedMs() * 3.6);
 
-    // 2. Advance fixed-timestep physics (player + AI opponents)
+    // 2. Advance fixed-timestep physics (with Quick Race grid-hold enforcement before lights out)
+    if (raceController) {
+      physics.setGridHold(raceController.isPlayerGridHoldActive());
+      for (const opp of aiManager.getOpponents()) {
+        opp.driver.physics.setGridHold(raceController.isAiGridHoldActive(opp.driver.profile.id));
+      }
+    } else {
+      physics.setGridHold(false);
+    }
     const state = physics.stepFrame(delta, inputs);
     aiManager.step(delta, physics, state);
+    const raceSnap = raceController
+      ? raceController.step(delta, aiManager.getStandings(), aiMetaMap)
+      : null;
 
     // 3. Calculate single authoritative render pose (interpolated vs raw diagnostic mode)
     const useRaw = sessionState.syncRenderMode === 'raw';
@@ -353,18 +430,65 @@ export const Track = memo(function Track() {
       });
     }
 
-    // 6. Synchronously update camera from authoritative chassis / pose
-    updateDrivenCamera(
-      camera,
-      rig,
-      liveVehiclePose,
-      sessionState.inspectionCamera,
-      delta,
-      chaseStateRef.current,
-      settingsState.cockpitFov,
-      settingsState.chaseFov,
-      settingsState.chaseFixedDistance,
-    );
+    // 6. Synchronously update camera (or Quick Race pre-start cinematic camera)
+    const inCinematic =
+      raceSnap !== null &&
+      (raceSnap.phase === 'PRE_RACE_CINEMATIC' ||
+        raceSnap.phase === 'GRID_PRESENTATION' ||
+        raceSnap.phase === 'PLAYER_CAMERA_TRANSITION');
+
+    if (inCinematic && raceSnap) {
+      const sf = trackData.startFinishLine;
+      if (raceSnap.phase === 'PRE_RACE_CINEMATIC') {
+        const t = raceSnap.phaseElapsedSec / 4.0;
+        const flyDist = (0.04 + t * 0.35) * trackData.totalLength;
+        const p = trackData.getPositionAtDistance(flyDist);
+        const dir = trackData.getDirectionAtDistance(flyDist);
+        camera.position.set(p.x - dir.x * 55 + 24, 34 - t * 8, p.z - dir.z * 55 + 24);
+        cineLookRef.current.set(p.x + dir.x * 35, 1.5, p.z + dir.z * 35);
+        camera.lookAt(cineLookRef.current);
+      } else if (raceSnap.phase === 'GRID_PRESENTATION') {
+        const t = raceSnap.phaseElapsedSec / 3.0;
+        const pSlot = aiManager.getPlayerSpawn().position;
+        camera.position.set(
+          sf.position.x - sf.direction.x * (14 + t * 28) + 9,
+          3.8 + t * 2.2,
+          sf.position.z - sf.direction.z * (14 + t * 28) + 12,
+        );
+        cineLookRef.current.set(pSlot[0], 0.9, pSlot[2]);
+        camera.lookAt(cineLookRef.current);
+      } else {
+        // PLAYER_CAMERA_TRANSITION smoothly settles behind player car
+        const alpha = Math.min(1, raceSnap.phaseElapsedSec / 1.1);
+        const fwdX = -Math.sin(liveVehiclePose.yaw);
+        const fwdZ = -Math.cos(liveVehiclePose.yaw);
+        cineTargetPosRef.current.set(
+          liveVehiclePose.position[0] - fwdX * 5.35,
+          liveVehiclePose.position[1] + 2.24,
+          liveVehiclePose.position[2] - fwdZ * 5.35,
+        );
+        camera.position.lerp(cineTargetPosRef.current, Math.min(1, alpha * 0.25 + 0.08));
+        cineLookRef.current.set(
+          liveVehiclePose.position[0] + fwdX * 14,
+          liveVehiclePose.position[1] + 0.9,
+          liveVehiclePose.position[2] + fwdZ * 14,
+        );
+        camera.lookAt(cineLookRef.current);
+        chaseStateRef.current.initialized = false;
+      }
+    } else {
+      updateDrivenCamera(
+        camera,
+        rig,
+        liveVehiclePose,
+        sessionState.inspectionCamera,
+        delta,
+        chaseStateRef.current,
+        settingsState.cockpitFov,
+        settingsState.chaseFov,
+        settingsState.chaseFixedDistance,
+      );
+    }
 
     // 6b. Update telemetry-driven racing audio without allocating per-frame objects
     camera.getWorldDirection(camForwardRef.current);
@@ -494,6 +618,9 @@ export const Track = memo(function Track() {
     if (hudTimerRef.current >= 0.05) {
       hudTimerRef.current = 0;
       setTelemetry(state);
+      if (raceSnap) {
+        setRaceSnapshot(raceSnap);
+      }
       if (opps.length > 0) {
         setRaceState(
           aiManager.getStandings(),
@@ -515,6 +642,7 @@ export const Track = memo(function Track() {
       <TrackKerbs trackData={trackData} />
       <TrackBarriers trackData={trackData} />
       <PitLane trackData={trackData} />
+      {sessionMode === 'quick-race' && <StartLightsGantry trackData={trackData} />}
       <FormulaCar
         ref={carRef}
         initialPosition={playerSpawn.position}

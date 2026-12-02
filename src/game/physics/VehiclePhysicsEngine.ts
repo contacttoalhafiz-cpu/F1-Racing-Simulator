@@ -105,6 +105,7 @@ export class VehiclePhysicsEngine {
   private lastManualBrake = 0;
   private lastAutoBrake = 0;
   private slipstreamDragScale = 1.0;
+  private gridHold = false;
 
   private prevQuat = new THREE.Quaternion();
   private currQuat = new THREE.Quaternion();
@@ -224,6 +225,7 @@ export class VehiclePhysicsEngine {
     this.lastManualBrake = 0;
     this.lastAutoBrake = 0;
     this.slipstreamDragScale = 1.0;
+    this.gridHold = false;
     this.lastEffectiveInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
     this.lastAssistTelemetry = undefined;
     this.assistController?.reset();
@@ -239,6 +241,15 @@ export class VehiclePhysicsEngine {
 
   public setSlipstreamDragScale(scale: number): void {
     this.slipstreamDragScale = THREE.MathUtils.clamp(scale, 0.84, 1.0);
+  }
+
+  public setGridHold(hold: boolean): void {
+    this.gridHold = hold;
+    if (hold) {
+      this.velX = 0;
+      this.velZ = 0;
+      this.yawRate = 0;
+    }
   }
 
   public setAssistTrafficContext(
@@ -503,6 +514,21 @@ export class VehiclePhysicsEngine {
     }
 
     const driveAxleTorqueNm = this.gear === 0 ? 0 : engineTorqueNm * totalRatio * 0.92;
+
+    // Pre-start grid hold: allow engine revving & gear selection while locking chassis stationary
+    if (this.gridHold) {
+      this.velX = 0;
+      this.velZ = 0;
+      this.yawRate = 0;
+      this.longAccel = 0;
+      this.latAccel = 0;
+      for (const id of WHEEL_IDS) {
+        this.wheels[id].angularVelocityRadS = 0;
+        this.wheels[id].slipRatio = 0;
+        this.wheels[id].slipAngleRad = 0;
+      }
+      return;
+    }
 
     // Weight distribution + load transfer
     const staticTotalWeight = p.massKg * GRAVITY;

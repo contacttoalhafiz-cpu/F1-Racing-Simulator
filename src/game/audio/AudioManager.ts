@@ -380,6 +380,46 @@ class AudioManager {
     osc.stop(now + 0.055);
   }
 
+  public playStartLightCue(): void {
+    if (!this.ensureInitialized() || !this.ctx || !this.effectsBus || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(440, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+    osc.connect(gain);
+    gain.connect(this.effectsBus);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playLightsOutCue(): void {
+    if (!this.ensureInitialized() || !this.ctx || !this.effectsBus || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1046, now + 0.18);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 2200;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.effectsBus);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
   public getLifecycleSnapshot(): AudioLifecycleSnapshot {
     return {
       initialized: this.ctx !== null,
