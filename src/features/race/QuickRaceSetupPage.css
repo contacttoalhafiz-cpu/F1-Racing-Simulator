@@ -1,0 +1,31 @@
+.quick-race-circuit-card {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(225, 6, 0, 0.16), rgba(15, 23, 42, 0.72));
+  border: 1px solid rgba(225, 6, 0, 0.35);
+  margin-bottom: 16px;
+}
+
+.quick-race-circuit-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #fca5a5;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.quick-race-circuit-card__name {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.quick-race-circuit-card__meta {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  margin-top: 4px;
+}

@@ -17,10 +17,10 @@ export interface QualityPresetConfig {
 }
 
 export const GAME_CONFIG = {
-  title: 'F1 RACING SIMULATOR',
-  subtitle: 'FORMULA TELEMETRY & CHASSIS FOUNDATION',
-  version: '0.1.0-alpha',
-  milestone: 'Task 1.2B // Circuit Realism & Scale',
+  title: 'APEX FORMULA',
+  subtitle: 'GRAND PRIX RACING SIMULATOR',
+  version: '0.9.0-rc',
+  milestone: 'APEX VALLEY GRAND PRIX SERIES',
   sceneBackground: '#0f1218',
   /** Vertical FOV defaults in degrees (Three.js PerspectiveCamera uses vertical FOV). */
   defaultFov: 45,
