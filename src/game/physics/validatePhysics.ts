@@ -1295,6 +1295,180 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
   }
 
+  // Helper for keyboard tap-steering simulation using InputManager buildup/return curves
+  const runKeyboardTapSequence = (
+    targetKmh: number,
+    taps: Array<{ dir: number; durMs: number; gapMs: number }>,
+    stability: 'off' | 'low' | 'medium' | 'high',
+    throttle = 0.65,
+    brake = 0,
+  ) => {
+    const engine = new VehiclePhysicsEngine(trackData);
+    engine.setDrivingAssistSettings({
+      preset: stability === 'off' ? 'off' : 'custom',
+      steering: 'off',
+      braking: 'off',
+      throttle: 'off',
+      stabilityControl: stability,
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    for (let i = 0; i < 15 * 60; i++) {
+      const t = engine.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+      if (t.speedKmh >= targetKmh) break;
+    }
+
+    let kbSteer = 0;
+    let outSteer = 0;
+    const sampleKb = (dt: number, dir: number, spd: number) => {
+      const speedFactor = Math.min(1, Math.max(0, spd) / 240);
+      const speedBuildScale = 1 - speedFactor * 0.55;
+      if (dir !== 0) {
+        const buildRate = 2.75 * speedBuildScale * dt;
+        if (Math.sign(dir) !== Math.sign(kbSteer) && kbSteer !== 0) {
+          kbSteer += Math.sign(dir) * buildRate * 2.1;
+        } else {
+          kbSteer += dir * buildRate;
+        }
+        kbSteer = Math.max(-1, Math.min(1, kbSteer));
+      } else {
+        const returnStep = 9.5 * dt;
+        if (Math.abs(kbSteer) <= returnStep) kbSteer = 0;
+        else kbSteer -= Math.sign(kbSteer) * returnStep;
+      }
+      outSteer += (kbSteer - outSteer) * Math.min(1, 20 * dt);
+      return outSteer;
+    };
+
+    let peakYawRate = 0;
+    let totalYawDeltaDeg = 0;
+    let maxRearSlipDeg = 0;
+    let prevYaw = engine.getDebugSnapshot().yaw;
+    let endYawRate = 0;
+
+    const stepMs = (ms: number, dir: number) => {
+      const frames = Math.round((ms / 1000) * 60);
+      for (let i = 0; i < frames; i++) {
+        const steer = sampleKb(1 / 60, dir, engine.getSpeedMs() * 3.6);
+        const tel = engine.stepFrame(1 / 60, { throttle, brake, reverse: 0, steer });
+        const snap = engine.getDebugSnapshot();
+        totalYawDeltaDeg += Math.abs(snap.yaw - prevYaw) * (180 / Math.PI);
+        prevYaw = snap.yaw;
+        peakYawRate = Math.max(peakYawRate, Math.abs(snap.yawRate));
+        endYawRate = Math.abs(snap.yawRate);
+        if (tel.surface === 'asphalt') {
+          maxRearSlipDeg = Math.max(maxRearSlipDeg, Math.abs(tel.dynamics?.rearSlipAngleDeg ?? 0));
+        }
+      }
+    };
+
+    for (const tap of taps) {
+      stepMs(tap.durMs, tap.dir);
+      stepMs(tap.gapMs, 0);
+    }
+    stepMs(900, 0);
+    return { peakYawRate, totalYawDeltaDeg, maxRearSlipDeg, endYawRate };
+  };
+
+  // 67. Three consecutive short left taps across 20..250 km/h (no donuts, SC off & medium)
+  {
+    const threeLeft = [
+      { dir: 1, durMs: 120, gapMs: 100 },
+      { dir: 1, durMs: 120, gapMs: 100 },
+      { dir: 1, durMs: 120, gapMs: 100 },
+    ];
+    let maxYawOff = 0;
+    let maxRotOff = 0;
+    let maxRotMed = 0;
+    for (const spd of [20, 50, 100, 150, 200, 250]) {
+      const off = runKeyboardTapSequence(spd, threeLeft, 'off');
+      const med = runKeyboardTapSequence(spd, threeLeft, 'medium');
+      maxYawOff = Math.max(maxYawOff, off.peakYawRate);
+      maxRotOff = Math.max(maxRotOff, off.totalYawDeltaDeg);
+      maxRotMed = Math.max(maxRotMed, med.totalYawDeltaDeg);
+    }
+    checks.push({
+      name: '67. 3 consecutive left steering taps (20..250 km/h, no donut)',
+      passed: maxYawOff < 0.55 && maxRotOff < 30 && maxRotMed < 25,
+      detail: `maxYawOff=${maxYawOff.toFixed(3)}rad/s, maxRotOff=${maxRotOff.toFixed(1)}°, maxRotMed=${maxRotMed.toFixed(1)}°`,
+    });
+  }
+
+  // 68. Four consecutive short right taps across 20..250 km/h
+  {
+    const fourRight = [
+      { dir: -1, durMs: 120, gapMs: 100 },
+      { dir: -1, durMs: 120, gapMs: 100 },
+      { dir: -1, durMs: 120, gapMs: 100 },
+      { dir: -1, durMs: 120, gapMs: 100 },
+    ];
+    let maxYawOff = 0;
+    let maxRotOff = 0;
+    let maxEndYaw = 0;
+    for (const spd of [20, 50, 100, 150, 200, 250]) {
+      const off = runKeyboardTapSequence(spd, fourRight, 'off');
+      maxYawOff = Math.max(maxYawOff, off.peakYawRate);
+      maxRotOff = Math.max(maxRotOff, off.totalYawDeltaDeg);
+      maxEndYaw = Math.max(maxEndYaw, off.endYawRate);
+    }
+    checks.push({
+      name: '68. 4 consecutive right steering taps (20..250 km/h, clean recovery)',
+      passed: maxYawOff < 0.6 && maxRotOff < 35 && maxEndYaw < 0.08,
+      detail: `maxYawOff=${maxYawOff.toFixed(3)}rad/s, maxRotOff=${maxRotOff.toFixed(1)}°, maxEndYaw=${maxEndYaw.toFixed(3)}rad/s`,
+    });
+  }
+
+  // 69. Alternating left/right taps across 50..250 km/h
+  {
+    const altTaps = [
+      { dir: 1, durMs: 130, gapMs: 90 },
+      { dir: -1, durMs: 130, gapMs: 90 },
+      { dir: 1, durMs: 130, gapMs: 90 },
+      { dir: -1, durMs: 130, gapMs: 90 },
+    ];
+    let maxYaw = 0;
+    let maxEndYaw = 0;
+    for (const spd of [50, 100, 150, 200, 250]) {
+      const res = runKeyboardTapSequence(spd, altTaps, 'off');
+      maxYaw = Math.max(maxYaw, res.peakYawRate);
+      maxEndYaw = Math.max(maxEndYaw, res.endYawRate);
+    }
+    checks.push({
+      name: '69. Alternating L/R steering taps (50..250 km/h, stable oscillation)',
+      passed: maxYaw < 0.5 && maxEndYaw < 0.05,
+      detail: `maxYaw=${maxYaw.toFixed(3)}rad/s, maxEndYaw=${maxEndYaw.toFixed(4)}rad/s`,
+    });
+  }
+
+  // 70. High-speed (250 & 300 km/h) steering + release stabilization
+  {
+    const hsTap = [{ dir: 1, durMs: 150, gapMs: 100 }];
+    const r250 = runKeyboardTapSequence(250, hsTap, 'off', 0.85, 0);
+    const r300 = runKeyboardTapSequence(295, hsTap, 'medium', 0.85, 0);
+    checks.push({
+      name: '70. High-speed (250/300 km/h) steering & straight-line recovery',
+      passed: r250.peakYawRate < 0.3 && r250.endYawRate < 0.06 && r300.peakYawRate < 0.3,
+      detail: `250km/h peak=${r250.peakYawRate.toFixed(3)}/end=${r250.endYawRate.toFixed(3)}, 300km/h peak=${r300.peakYawRate.toFixed(3)}rad/s`,
+    });
+  }
+
+  // 71. Stability Control (Off vs Medium vs High) reduces excessive yaw during aggressive slide
+  {
+    const aggressiveSlide = [
+      { dir: 1, durMs: 900, gapMs: 50 },
+    ];
+    const off = runKeyboardTapSequence(180, aggressiveSlide, 'off', 0, 0.85);
+    const med = runKeyboardTapSequence(180, aggressiveSlide, 'medium', 0, 0.85);
+    const high = runKeyboardTapSequence(180, aggressiveSlide, 'high', 0, 0.85);
+    checks.push({
+      name: '71. Stability Control (Off vs Medium vs High) reduces excessive yaw',
+      passed:
+        off.peakYawRate > med.peakYawRate &&
+        med.peakYawRate > high.peakYawRate,
+      detail: `peakYaw off=${off.peakYawRate.toFixed(3)}, med=${med.peakYawRate.toFixed(3)}, high=${high.peakYawRate.toFixed(3)}rad/s`,
+    });
+  }
+
   return {
     passed: checks.every((c) => c.passed),
     checks,

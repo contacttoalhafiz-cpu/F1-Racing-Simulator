@@ -1,11 +1,13 @@
 export type AssistLevel = 'off' | 'low' | 'medium' | 'high' | 'full';
 export type AssistPreset = AssistLevel | 'custom';
+export type StabilityControlLevel = 'off' | 'low' | 'medium' | 'high';
 
 export interface DrivingAssistSettings {
   preset: AssistPreset;
   steering: AssistLevel;
   braking: AssistLevel;
   throttle: AssistLevel;
+  stabilityControl?: StabilityControlLevel;
   correctionStrength: number; // 0.0 .. 1.0
   manualOverride: boolean;
 }
@@ -28,13 +30,18 @@ export interface AssistTelemetry {
 
 export const ASSIST_PRESET_MAP: Record<
   AssistLevel,
-  { steering: AssistLevel; braking: AssistLevel; throttle: AssistLevel }
+  {
+    steering: AssistLevel;
+    braking: AssistLevel;
+    throttle: AssistLevel;
+    stabilityControl: StabilityControlLevel;
+  }
 > = {
-  off: { steering: 'off', braking: 'off', throttle: 'off' },
-  low: { steering: 'low', braking: 'off', throttle: 'low' },
-  medium: { steering: 'medium', braking: 'low', throttle: 'medium' },
-  high: { steering: 'high', braking: 'high', throttle: 'high' },
-  full: { steering: 'full', braking: 'full', throttle: 'full' },
+  off: { steering: 'off', braking: 'off', throttle: 'off', stabilityControl: 'off' },
+  low: { steering: 'low', braking: 'off', throttle: 'low', stabilityControl: 'low' },
+  medium: { steering: 'medium', braking: 'low', throttle: 'medium', stabilityControl: 'medium' },
+  high: { steering: 'high', braking: 'high', throttle: 'high', stabilityControl: 'high' },
+  full: { steering: 'full', braking: 'full', throttle: 'full', stabilityControl: 'high' },
 };
 
 export const STEERING_ASSIST_GAINS: Record<

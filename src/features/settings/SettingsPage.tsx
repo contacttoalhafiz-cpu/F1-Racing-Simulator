@@ -17,7 +17,7 @@ import {
 } from '@/store/useSettingsStore';
 import { useAudioStore } from '@/store/useAudioStore';
 import { audioManager } from '@/game/audio/AudioManager';
-import type { AssistLevel } from '@/game/assist/DrivingAssistConfig';
+import type { AssistLevel, StabilityControlLevel } from '@/game/assist/DrivingAssistConfig';
 import './SettingsPage.css';
 
 const QUALITY_OPTIONS: GraphicsQuality[] = ['low', 'medium', 'high'];
@@ -49,6 +49,13 @@ const ASSIST_LEVEL_OPTIONS: Array<{ value: AssistLevel; label: string }> = [
   { value: 'medium', label: 'Med' },
   { value: 'high', label: 'High' },
   { value: 'full', label: 'Full' },
+];
+
+const STABILITY_OPTIONS: Array<{ value: StabilityControlLevel; label: string }> = [
+  { value: 'off', label: 'Off' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Med' },
+  { value: 'high', label: 'High' },
 ];
 
 /**
@@ -88,6 +95,7 @@ export function SettingsPage() {
     steeringAssist,
     brakingAssist,
     throttleAssist,
+    stabilityControl,
     assistStrength,
     assistManualOverride,
     assistHudIndicators,
@@ -121,6 +129,7 @@ export function SettingsPage() {
     setSteeringAssist,
     setBrakingAssist,
     setThrottleAssist,
+    setStabilityControl,
     setAssistStrength,
     setAssistManualOverride,
     setAssistHudIndicators,
@@ -731,6 +740,29 @@ export function SettingsPage() {
                         throttleAssist === opt.value ? 'is-active' : ''
                       }`}
                       onClick={() => setThrottleAssist(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Stability Control</div>
+                  <div className="settings-row__hint">
+                    Prevents excessive rear oversteer during rapid steering inputs
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {STABILITY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        stabilityControl === opt.value ? 'is-active' : ''
+                      }`}
+                      onClick={() => setStabilityControl(opt.value)}
                     >
                       {opt.label}
                     </button>

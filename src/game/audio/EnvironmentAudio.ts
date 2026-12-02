@@ -78,9 +78,9 @@ export class EnvironmentAudio {
     const speedNorm = Math.max(0, Math.min(1, speedMs / 88));
     const windCurve = Math.pow(speedNorm, 1.55);
 
-    this.windFilter.frequency.setTargetAtTime(240 + windCurve * 920, now, tau);
+    this.windFilter.frequency.setTargetAtTime(240 + windCurve * 820, now, tau);
     this.windGain.gain.setTargetAtTime(
-      Math.max(0.0001, 0.24 * windCurve * profile.windGain),
+      Math.max(0.0001, 0.15 * windCurve * profile.windGain),
       now,
       tau,
     );

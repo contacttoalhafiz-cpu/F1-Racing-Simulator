@@ -61,6 +61,7 @@ export const Track = memo(function Track() {
   const steeringAssist = useSettingsStore((s) => s.steeringAssist);
   const brakingAssist = useSettingsStore((s) => s.brakingAssist);
   const throttleAssist = useSettingsStore((s) => s.throttleAssist);
+  const stabilityControl = useSettingsStore((s) => s.stabilityControl);
   const assistStrength = useSettingsStore((s) => s.assistStrength);
   const assistManualOverride = useSettingsStore((s) => s.assistManualOverride);
 
@@ -90,6 +91,7 @@ export const Track = memo(function Track() {
       steering: steeringAssist,
       braking: brakingAssist,
       throttle: throttleAssist,
+      stabilityControl,
       correctionStrength: assistStrength,
       manualOverride: assistManualOverride,
     });
@@ -99,6 +101,7 @@ export const Track = memo(function Track() {
     steeringAssist,
     brakingAssist,
     throttleAssist,
+    stabilityControl,
     assistStrength,
     assistManualOverride,
   ]);

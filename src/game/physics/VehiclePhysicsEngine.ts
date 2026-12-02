@@ -76,6 +76,7 @@ export class VehiclePhysicsEngine {
   private transmissionMode: TransmissionMode = 'auto';
   private absEnabled = true;
   private tcEnabled = true;
+  private stabilityControl: 'off' | 'low' | 'medium' | 'high' = 'off';
   private shiftCooldown = 0;
 
   // Per-wheel state
@@ -200,6 +201,7 @@ export class VehiclePhysicsEngine {
 
   public setDrivingAssistSettings(settings: DrivingAssistSettings): void {
     this.assistController.setSettings(settings);
+    this.stabilityControl = settings.stabilityControl ?? 'off';
     this.lapTiming.setContext('av-01', settings.preset);
   }
 
@@ -490,7 +492,7 @@ export class VehiclePhysicsEngine {
       !returningToCenter && inputs.brake > 0.15 && speedMs > 16
         ? 1 - 0.38 * inputs.brake
         : 1.0;
-    const steerRateRadPerSec = (returningToCenter ? 12.0 : 1.65) * brakeRateTaper;
+    const steerRateRadPerSec = (returningToCenter ? 15.0 : 1.65) * brakeRateTaper;
     const maxSteerStep = steerRateRadPerSec * dt;
     const steerDelta = targetSteerRad - this.currentSteerRad;
     this.currentSteerRad += THREE.MathUtils.clamp(steerDelta, -maxSteerStep, maxSteerStep);
@@ -629,8 +631,27 @@ export class VehiclePhysicsEngine {
       sumYawTorque += lx * fCarFwd + lz * fCarRight;
     }
 
-    // Moderate chassis/aero yaw damping (balanced between stability and agility)
-    const yawDampingTorque = -this.yawRate * (65 + speedMs * 2.2);
+    // Moderate chassis/aero yaw damping + optional Stability Control (ESC oversteer stabilization)
+    let escYawTorque = 0;
+    if (this.stabilityControl !== 'off' && speedMs > 5.0) {
+      const sideslipRad = Math.atan2(vRight, Math.max(2.0, Math.abs(vFwd)));
+      const expectedYawRate = (vFwd * Math.tan(centerSteer)) / p.wheelbaseMeters;
+      const oversteerExcess =
+        Math.abs(this.yawRate) > Math.abs(expectedYawRate)
+          ? this.yawRate - expectedYawRate
+          : 0;
+      const thresholdDeg =
+        this.stabilityControl === 'high' ? 2.5 : this.stabilityControl === 'medium' ? 4.5 : 8.0;
+      const thresholdRad = (thresholdDeg * Math.PI) / 180;
+      const gain =
+        this.stabilityControl === 'high' ? 420 : this.stabilityControl === 'medium' ? 260 : 140;
+      const excessSlip = Math.max(0, Math.abs(sideslipRad) - thresholdRad);
+      if (excessSlip > 0 || Math.abs(oversteerExcess) > 0.12) {
+        escYawTorque =
+          -oversteerExcess * gain - Math.sign(this.yawRate) * excessSlip * gain * 1.6;
+      }
+    }
+    const yawDampingTorque = -this.yawRate * (78 + speedMs * 2.4) + escYawTorque;
     const totalYawTorque = sumYawTorque + yawDampingTorque;
     this.lastYawTorqueNm = totalYawTorque;
     this.lastYawAccelRadS2 = totalYawTorque / p.yawInertiaKgM2;

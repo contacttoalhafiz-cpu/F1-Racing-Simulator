@@ -134,19 +134,19 @@ export class InputManager {
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const kbTarget = left - right;
 
-    // Speed-sensitive keyboard steering buildup (responsive low speed, finer high speed)
-    const speedFactor = Math.min(1, Math.max(0, speedKmh) / 220);
-    const speedBuildScale = 1 - speedFactor * 0.44;
+    // Speed-sensitive keyboard steering buildup (progressive, anti-tap-accumulation, fast neutral return)
+    const speedFactor = Math.min(1, Math.max(0, speedKmh) / 240);
+    const speedBuildScale = 1 - speedFactor * 0.55;
     if (kbTarget !== 0) {
-      const buildRate = 4.2 * speedBuildScale * this.steeringSensitivity * clampedDt;
+      const buildRate = 2.75 * speedBuildScale * this.steeringSensitivity * clampedDt;
       if (Math.sign(kbTarget) !== Math.sign(this.keyboardSteer) && this.keyboardSteer !== 0) {
-        this.keyboardSteer += Math.sign(kbTarget) * buildRate * 1.9;
+        this.keyboardSteer += Math.sign(kbTarget) * buildRate * 2.1;
       } else {
         this.keyboardSteer += kbTarget * buildRate;
       }
       this.keyboardSteer = Math.max(-1, Math.min(1, this.keyboardSteer));
     } else {
-      const returnStep = 6.8 * clampedDt;
+      const returnStep = 9.5 * clampedDt;
       if (Math.abs(this.keyboardSteer) <= returnStep) {
         this.keyboardSteer = 0;
       } else {

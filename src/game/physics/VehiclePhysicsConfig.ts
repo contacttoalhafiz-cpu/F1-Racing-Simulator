@@ -53,15 +53,15 @@ export const AV01_PHYSICS_PARAMS: VehiclePhysicsParams = {
  * Calibrated for Apex Valley Circuit hairpins, medium S-sections, and high-speed sweepers.
  */
 const STEER_LIMIT_CURVE: Array<[number, number]> = [
-  [0, 28.0],
-  [40, 21.0],
-  [80, 13.5],
-  [120, 9.0],
-  [160, 6.5],
-  [200, 4.8],
-  [250, 3.5],
-  [300, 2.7],
-  [320, 2.5],
+  [0, 27.5],
+  [40, 20.5],
+  [80, 11.8],
+  [120, 8.6],
+  [160, 5.6],
+  [200, 4.0],
+  [250, 2.9],
+  [300, 2.3],
+  [320, 2.1],
 ];
 
 export function getMaxSteerAngleRad(speedKmh: number): number {

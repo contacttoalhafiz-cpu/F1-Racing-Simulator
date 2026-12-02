@@ -32,8 +32,8 @@ export class TransmissionAudio {
 
     this.whineFilter = ctx.createBiquadFilter();
     this.whineFilter.type = 'bandpass';
-    this.whineFilter.frequency.value = 1200;
-    this.whineFilter.Q.value = 2.4;
+    this.whineFilter.frequency.value = 1100;
+    this.whineFilter.Q.value = 1.3;
 
     this.whineGain = ctx.createGain();
     this.whineGain.gain.value = 0.0001;
@@ -82,7 +82,7 @@ export class TransmissionAudio {
     this.whineFilter.frequency.setTargetAtTime(Math.min(4500, whineHz * 1.15), now, tau);
 
     const loadFactor = Math.max(0.15, throttle * 0.85 + brake * 0.5);
-    const activeLevel = gear === 0 || speedMs < 1.0 ? 0.0001 : 0.055 * speedNorm * loadFactor;
+    const activeLevel = gear === 0 || speedMs < 1.0 ? 0.0001 : 0.022 * speedNorm * loadFactor;
     this.whineGain.gain.setTargetAtTime(
       activeLevel * profile.transmissionGain * distanceAttenuation,
       now,

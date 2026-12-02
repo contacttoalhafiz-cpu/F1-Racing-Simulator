@@ -10,6 +10,7 @@ import {
   ASSIST_PRESET_MAP,
   type AssistLevel,
   type AssistPreset,
+  type StabilityControlLevel,
 } from '@/game/assist/DrivingAssistConfig';
 
 export type RacingLineMode = 'full' | 'corners' | 'off';
@@ -51,6 +52,7 @@ export interface SettingsState {
   steeringAssist: AssistLevel;
   brakingAssist: AssistLevel;
   throttleAssist: AssistLevel;
+  stabilityControl: StabilityControlLevel;
   assistStrength: number;
   assistManualOverride: boolean;
   assistHudIndicators: boolean;
@@ -88,6 +90,7 @@ export interface SettingsState {
   setSteeringAssist: (level: AssistLevel) => void;
   setBrakingAssist: (level: AssistLevel) => void;
   setThrottleAssist: (level: AssistLevel) => void;
+  setStabilityControl: (level: StabilityControlLevel) => void;
   setAssistStrength: (strength: number) => void;
   setAssistManualOverride: (enabled: boolean) => void;
   setAssistHudIndicators: (enabled: boolean) => void;
@@ -126,6 +129,7 @@ const DEFAULT_ASSIST_STORE_SETTINGS = {
   steeringAssist: ASSIST_PRESET_MAP.medium.steering,
   brakingAssist: ASSIST_PRESET_MAP.medium.braking,
   throttleAssist: ASSIST_PRESET_MAP.medium.throttle,
+  stabilityControl: ASSIST_PRESET_MAP.medium.stabilityControl,
   assistStrength: 1.0,
   assistManualOverride: true,
   assistHudIndicators: true,
@@ -213,6 +217,7 @@ export const useSettingsStore = create<SettingsState>()(
           steeringAssist: ASSIST_PRESET_MAP[preset].steering,
           brakingAssist: ASSIST_PRESET_MAP[preset].braking,
           throttleAssist: ASSIST_PRESET_MAP[preset].throttle,
+          stabilityControl: ASSIST_PRESET_MAP[preset].stabilityControl,
         }),
       setSteeringAssist: (steeringAssist) =>
         set({ steeringAssist, assistPreset: 'custom' }),
@@ -220,6 +225,8 @@ export const useSettingsStore = create<SettingsState>()(
         set({ brakingAssist, assistPreset: 'custom' }),
       setThrottleAssist: (throttleAssist) =>
         set({ throttleAssist, assistPreset: 'custom' }),
+      setStabilityControl: (stabilityControl) =>
+        set({ stabilityControl, assistPreset: 'custom' }),
       setAssistStrength: (assistStrength) =>
         set({ assistStrength: Math.max(0, Math.min(1, assistStrength)) }),
       setAssistManualOverride: (assistManualOverride) => set({ assistManualOverride }),
