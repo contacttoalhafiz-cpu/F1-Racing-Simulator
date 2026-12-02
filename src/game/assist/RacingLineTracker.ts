@@ -36,6 +36,7 @@ export class RacingLineTracker {
     worldZ: number,
     vehicleYaw: number,
     speedMs: number,
+    desiredLateralOffsetM = 0,
   ): TrackedRacingLineState {
     const samples = this.racingLine.samples;
     const n = samples.length;
@@ -120,13 +121,18 @@ export class RacingLineTracker {
     }
 
     // Verify look-ahead alignment is in front of car
-    const toLookX = lookSample.position.x - worldX;
-    const toLookZ = lookSample.position.z - worldZ;
-    const dotFwd = toLookX * fwdX + toLookZ * fwdZ;
-    const lookAheadPoint =
-      dotFwd > 0.5
-        ? lookSample.position.clone()
-        : samples[(bestIdx + stepsAhead * 2) % n].position.clone();
+    const chosenSample =
+      (lookSample.position.x - worldX) * fwdX + (lookSample.position.z - worldZ) * fwdZ > 0.5
+        ? lookSample
+        : samples[(bestIdx + stepsAhead * 2) % n];
+
+    const lookAheadPoint = chosenSample.position.clone();
+    if (Math.abs(desiredLateralOffsetM) > 0.02) {
+      const maxShift = Math.max(0.5, 4.6 - Math.abs(chosenSample.lateralOffset));
+      const safeShift = THREE.MathUtils.clamp(desiredLateralOffsetM, -maxShift, maxShift);
+      lookAheadPoint.x += -chosenSample.tangent.z * safeShift;
+      lookAheadPoint.z += chosenSample.tangent.x * safeShift;
+    }
 
     return {
       nearestIndex: bestIdx,

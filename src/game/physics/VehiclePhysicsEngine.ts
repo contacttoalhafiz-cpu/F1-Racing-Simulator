@@ -104,6 +104,7 @@ export class VehiclePhysicsEngine {
   private lastRearCombUtil = 0;
   private lastManualBrake = 0;
   private lastAutoBrake = 0;
+  private slipstreamDragScale = 1.0;
 
   private prevQuat = new THREE.Quaternion();
   private currQuat = new THREE.Quaternion();
@@ -222,6 +223,7 @@ export class VehiclePhysicsEngine {
     this.lastRearGripUtil = 0;
     this.lastManualBrake = 0;
     this.lastAutoBrake = 0;
+    this.slipstreamDragScale = 1.0;
     this.lastEffectiveInputs = { throttle: 0, brake: 0, reverse: 0, steer: 0 };
     this.lastAssistTelemetry = undefined;
     this.assistController?.reset();
@@ -233,6 +235,18 @@ export class VehiclePhysicsEngine {
     this.assistController.setSettings(settings);
     this.stabilityControl = settings.stabilityControl ?? 'off';
     this.lapTiming.setContext('av-01', settings.preset);
+  }
+
+  public setSlipstreamDragScale(scale: number): void {
+    this.slipstreamDragScale = THREE.MathUtils.clamp(scale, 0.84, 1.0);
+  }
+
+  public setAssistTrafficContext(
+    ego: Parameters<DrivingAssistController['setTrafficContext']>[0],
+    others: Parameters<DrivingAssistController['setTrafficContext']>[1],
+    totalTrackLengthM: number,
+  ): void {
+    this.assistController.setTrafficContext(ego, others, totalTrackLengthM);
   }
 
   public setTransmissionMode(mode: TransmissionMode): void {
@@ -390,7 +404,8 @@ export class VehiclePhysicsEngine {
 
     // Aerodynamics
     const downforceN = Math.max(0, 0.5 * AIR_DENSITY * p.downforceAreaClA * speedMs * speedMs);
-    const dragN = Math.sign(vFwd) * 0.5 * AIR_DENSITY * p.dragAreaCdA * vFwd * vFwd;
+    const dragN =
+      Math.sign(vFwd) * 0.5 * AIR_DENSITY * p.dragAreaCdA * vFwd * vFwd * this.slipstreamDragScale;
     this.lastDownforceN = downforceN;
     this.lastDragN = Math.abs(dragN);
 

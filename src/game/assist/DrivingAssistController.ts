@@ -1,5 +1,11 @@
 import type { DriverInputs } from '@/game/physics/types';
 import type { BuiltRacingLine } from '@/game/track/RacingLineBuilder';
+import { AI_DRIVER_ROSTER, resolveDifficultyScaling } from '@/game/ai/AIConfig';
+import { MultiTrajectoryPlanner } from '@/game/ai/MultiTrajectoryPlanner';
+import {
+  evaluatePredictiveTraffic,
+  type SharedVehicleSnapshot,
+} from '@/game/ai/PredictiveTraffic';
 import { BrakingAssist } from './BrakingAssist';
 import type { AssistTelemetry, DrivingAssistSettings } from './DrivingAssistConfig';
 import { RacingLineTracker } from './RacingLineTracker';
@@ -24,6 +30,10 @@ export class DrivingAssistController {
   private steeringAssist = new SteeringAssist();
   private brakingAssist = new BrakingAssist();
   private throttleAssist = new ThrottleAssist();
+  private readonly trajectoryPlanner = new MultiTrajectoryPlanner();
+  private trafficEgo: SharedVehicleSnapshot | null = null;
+  private trafficOthers: SharedVehicleSnapshot[] = [];
+  private totalTrackLengthM = 3980;
   private settings: DrivingAssistSettings = { ...DEFAULT_ASSIST_SETTINGS };
 
   constructor(racingLine: BuiltRacingLine) {
@@ -39,6 +49,19 @@ export class DrivingAssistController {
     this.steeringAssist.reset();
     this.brakingAssist.reset();
     this.throttleAssist.reset();
+    this.trajectoryPlanner.reset(0);
+    this.trafficEgo = null;
+    this.trafficOthers = [];
+  }
+
+  public setTrafficContext(
+    ego: SharedVehicleSnapshot | null,
+    others: SharedVehicleSnapshot[],
+    totalTrackLengthM: number,
+  ): void {
+    this.trafficEgo = ego;
+    this.trafficOthers = others;
+    this.totalTrackLengthM = totalTrackLengthM;
   }
 
   public process(
@@ -50,7 +73,53 @@ export class DrivingAssistController {
     gear: number,
     playerInputs: DriverInputs,
   ): { inputs: DriverInputs; telemetry: AssistTelemetry } {
-    const tracked = this.tracker.update(worldX, worldZ, vehicleYaw, speedMs);
+    let desiredOffsetM = 0;
+    let trafficCapMs: number | null = null;
+    let trafficEmergencyBrake = 0;
+
+    if (
+      this.settings.preset !== 'off' &&
+      gear >= 0 &&
+      playerInputs.reverse <= 0.05 &&
+      this.trafficEgo &&
+      this.trafficOthers.length > 1
+    ) {
+      const preTracked = this.tracker.update(worldX, worldZ, vehicleYaw, speedMs, 0);
+      const traffic = evaluatePredictiveTraffic(
+        this.trafficEgo,
+        this.trafficOthers,
+        this.totalTrackLengthM,
+      );
+      const planned = this.trajectoryPlanner.plan(
+        dt,
+        this.trafficEgo,
+        this.trafficOthers,
+        traffic,
+        this.totalTrackLengthM,
+        Math.sign(preTracked.nearestSample.curvature),
+        preTracked.nearestSample.lateralOffset,
+        10,
+        this.trafficEgo.lateralOffsetM,
+        resolveDifficultyScaling(85),
+        AI_DRIVER_ROSTER[1],
+        playerInputs.brake > 0.2,
+      );
+
+      if (this.settings.steering !== 'off') {
+        desiredOffsetM = planned.targetLateralOffsetM;
+      }
+      if (this.settings.throttle === 'medium' || this.settings.throttle === 'high' || this.settings.throttle === 'full') {
+        trafficCapMs = planned.trafficSpeedCapMs;
+      }
+      if (this.settings.braking === 'high' || this.settings.braking === 'full') {
+        trafficEmergencyBrake = planned.emergencyBrake;
+      }
+    }
+
+    const tracked = this.tracker.update(worldX, worldZ, vehicleYaw, speedMs, desiredOffsetM);
+    if (trafficCapMs !== null) {
+      tracked.immediateTargetSpeedMs = Math.min(tracked.immediateTargetSpeedMs, trafficCapMs);
+    }
 
     // Disable assistance during reverse gear or active reverse request
     if (gear < 0 || playerInputs.reverse > 0.05) {
@@ -77,7 +146,7 @@ export class DrivingAssistController {
     const brakeRes = this.brakingAssist.compute(
       dt,
       speedMs,
-      playerInputs.brake,
+      Math.max(playerInputs.brake, trafficEmergencyBrake),
       this.tracker.getRacingLine(),
       tracked,
       this.settings.braking,

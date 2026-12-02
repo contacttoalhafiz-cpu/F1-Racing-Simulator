@@ -9,22 +9,24 @@ import {
 } from '@/game/race/RacePositionTracker';
 import { resolveMultiCarCollisions, type CollidableCarProxy } from './AICollisionAvoidance';
 import { AI_DRIVER_ROSTER } from './AIConfig';
-import { AIDefending } from './AIDefending';
 import { AIDriver, type AIDecisionContext } from './AIDriver';
-import { AIOvertaking } from './AIOvertaking';
+import { MultiTrajectoryPlanner } from './MultiTrajectoryPlanner';
+import {
+  buildSharedVehicleSnapshot,
+  evaluatePredictiveTraffic,
+  type SharedVehicleSnapshot,
+} from './PredictiveTraffic';
 import { AIRecovery } from './AIRecovery';
 import type { AIDebugTelemetry } from './AITelemetry';
-import { AITrafficAwareness, type VehicleSpatialSnapshot } from './AITrafficAwareness';
 
 export interface AIOpponentRuntime {
   driver: AIDriver;
-  traffic: AITrafficAwareness;
-  overtaking: AIOvertaking;
-  defending: AIDefending;
+  planner: MultiTrajectoryPlanner;
   recovery: AIRecovery;
   telemetry: VehicleTelemetryState;
   debug: AIDebugTelemetry;
   gridSlot: number;
+  initialGridLateralM: number;
 }
 
 export interface AIManagerConfig {
@@ -60,6 +62,7 @@ export class AIManager {
   private config: AIManagerConfig;
   private standings: RaceStandingEntry[] = [];
   private standingsTimerSec = 0;
+  private raceElapsedSec = 0;
 
   constructor(trackData: BuiltTrackData, config: AIManagerConfig) {
     this.trackData = trackData;
@@ -103,19 +106,23 @@ export class AIManager {
       );
       driver.setDifficulty(config.difficulty, config.mistakesEnabled);
       driver.setGridSlot(gridTransform.position, gridTransform.rotationY);
+      this.tempVec.set(gridTransform.position[0], 0, gridTransform.position[2]);
+      const gridNearest = this.trackData.getNearestCentrelinePoint(this.tempVec);
+      const planner = new MultiTrajectoryPlanner();
+      planner.reset(gridNearest.lateralOffset);
 
       this.opponents.push({
         driver,
-        traffic: new AITrafficAwareness(),
-        overtaking: new AIOvertaking(),
-        defending: new AIDefending(),
+        planner,
         recovery: new AIRecovery(),
         telemetry: driver.getTelemetry(),
         debug: driver.getDebugTelemetry(),
         gridSlot: slotNum,
+        initialGridLateralM: gridNearest.lateralOffset,
       });
     }
     this.standings = [];
+    this.raceElapsedSec = 0;
   }
 
   public getPlayerSpawn(): { position: [number, number, number]; rotationY: number } {
@@ -149,14 +156,14 @@ export class AIManager {
   public resetAll(): void {
     for (const opp of this.opponents) {
       opp.driver.reset();
-      opp.overtaking.reset();
-      opp.defending.reset();
+      opp.planner.reset(opp.initialGridLateralM);
       opp.recovery.reset();
       opp.telemetry = opp.driver.getTelemetry();
       opp.debug = opp.driver.getDebugTelemetry();
     }
     this.standings = [];
     this.standingsTimerSec = 0;
+    this.raceElapsedSec = 0;
   }
 
   public step(
@@ -165,53 +172,92 @@ export class AIManager {
     playerTelemetry: VehicleTelemetryState,
   ): void {
     if (!this.config.enabled || this.opponents.length === 0) {
+      playerPhysics.setSlipstreamDragScale(1.0);
+      playerPhysics.setAssistTrafficContext(null, [], this.trackData.totalLength);
       return;
     }
 
-    // Build spatial snapshots once per frame for all vehicles
+    this.raceElapsedSec += dt;
+    const totalLength = this.trackData.totalLength;
+
+    // 1. Build synchronized shared snapshot for player + all AI (prevents update-order bias)
     const playerWorld = playerPhysics.getWorldState();
     this.tempVec.set(playerWorld.posX, 0, playerWorld.posZ);
     const playerNearest = this.trackData.getNearestCentrelinePoint(this.tempVec);
+    const playerHalfW = this.trackData.getTrackWidthAtDistance(playerNearest.distance) * 0.5;
 
-    const snapshots: VehicleSpatialSnapshot[] = [
-      {
-        id: 'player',
-        isPlayer: true,
-        posX: playerWorld.posX,
-        posZ: playerWorld.posZ,
-        velX: playerWorld.velX,
-        velZ: playerWorld.velZ,
-        yaw: playerWorld.yaw,
-        speedMs: playerTelemetry.speedMs,
-        trackDistance: playerNearest.distance,
-        lateralOffsetM: playerNearest.lateralOffset,
-      },
+    const snapshots: SharedVehicleSnapshot[] = [
+      buildSharedVehicleSnapshot(
+        'player',
+        true,
+        playerWorld.posX,
+        playerWorld.posZ,
+        playerWorld.velX,
+        playerWorld.velZ,
+        playerWorld.yaw,
+        playerTelemetry.speedMs,
+        playerTelemetry.longitudinalG * 9.81,
+        playerTelemetry.brake,
+        playerNearest.distance,
+        playerNearest.lateralOffset,
+        playerHalfW,
+      ),
     ];
 
     for (const opp of this.opponents) {
       const w = opp.driver.physics.getWorldState();
       this.tempVec.set(w.posX, 0, w.posZ);
       const nearest = this.trackData.getNearestCentrelinePoint(this.tempVec);
-      snapshots.push({
-        id: opp.driver.profile.id,
-        isPlayer: false,
-        posX: w.posX,
-        posZ: w.posZ,
-        velX: w.velX,
-        velZ: w.velZ,
-        yaw: w.yaw,
-        speedMs: opp.telemetry.speedMs,
-        trackDistance: nearest.distance,
-        lateralOffsetM: nearest.lateralOffset,
-      });
+      const halfW = this.trackData.getTrackWidthAtDistance(nearest.distance) * 0.5;
+      snapshots.push(
+        buildSharedVehicleSnapshot(
+          opp.driver.profile.id,
+          false,
+          w.posX,
+          w.posZ,
+          w.velX,
+          w.velZ,
+          w.yaw,
+          opp.telemetry.speedMs,
+          opp.telemetry.longitudinalG * 9.81,
+          opp.telemetry.brake,
+          nearest.distance,
+          nearest.lateralOffset,
+          halfW,
+        ),
+      );
     }
+
+    // 2. Apply physically plausible slipstream drag reduction equally to player & AI
+    const computeSlipstreamScale = (ego: SharedVehicleSnapshot): number => {
+      if (ego.speedMs < 25) return 1.0;
+      let bestDragScale = 1.0;
+      const halfLen = totalLength * 0.5;
+      for (const other of snapshots) {
+        if (other.id === ego.id) continue;
+        let dLong = other.trackDistanceM - ego.trackDistanceM;
+        if (dLong > halfLen) dLong -= totalLength;
+        if (dLong < -halfLen) dLong += totalLength;
+        if (dLong > 6 && dLong < 32 && Math.abs(other.lateralOffsetM - ego.lateralOffsetM) < 1.8) {
+          const distFactor = 1 - Math.abs(dLong - 16) / 18;
+          const scale = 1 - Math.max(0, distFactor) * 0.13; // Up to 13% drag reduction
+          if (scale < bestDragScale) bestDragScale = scale;
+        }
+      }
+      return bestDragScale;
+    };
+
+    playerPhysics.setSlipstreamDragScale(computeSlipstreamScale(snapshots[0]));
+    playerPhysics.setAssistTrafficContext(snapshots[0], snapshots, totalLength);
 
     const diffScaling = this.opponents[0]?.driver['difficulty'];
 
-    // Step each AI driver with traffic, overtaking, defending, and recovery decisions
+    // 3. Evaluate multi-trajectory racecraft for each AI driver from the shared snapshot
     for (let i = 0; i < this.opponents.length; i++) {
       const opp = this.opponents[i];
       const ego = snapshots[i + 1];
+      opp.driver.physics.setSlipstreamDragScale(computeSlipstreamScale(ego));
+
       const lineState = opp.driver.racingLine.update(
         ego.posX,
         ego.posZ,
@@ -220,7 +266,7 @@ export class AIManager {
         0,
       );
 
-      const traffic = opp.traffic.evaluate(ego, snapshots);
+      const traffic = evaluatePredictiveTraffic(ego, snapshots, totalLength);
       const recovery = opp.recovery.update(
         dt,
         ego.speedMs,
@@ -228,63 +274,55 @@ export class AIManager {
         lineState.headingErrorRad,
       );
 
-      let targetLat = 0;
-      let behaviour: AIDecisionContext['behaviour'] = 'racing';
-      let overtakingState: AIDecisionContext['overtakingState'] = 'none';
-      let defensiveState: AIDecisionContext['defensiveState'] = 'none';
-
+      let decisionCtx: AIDecisionContext;
       if (recovery.active) {
-        behaviour = 'recovering';
-        targetLat = recovery.desiredLateralOffsetM ?? 0;
+        decisionCtx = {
+          targetLateralOffsetM: recovery.desiredLateralOffsetM ?? 0,
+          speedMultiplier: 0.9,
+          trafficSpeedCapMs: traffic.trafficSpeedCapMs,
+          behaviour: 'recovering',
+          nearbyVehicleId: traffic.nearestId,
+          nearbyDistanceM: traffic.nearestDistM,
+          overtakingState: 'none',
+          defensiveState: 'none',
+          collisionRisk: traffic.collisionRisk,
+          recoveryActive: true,
+          emergencyBrake: traffic.emergencyBrake,
+          overrideSteer: recovery.overrideSteer,
+          overrideReverse: recovery.overrideReverse,
+        };
       } else {
-        const overtake = opp.overtaking.update(
+        const planned = opp.planner.plan(
           dt,
-          ego.lateralOffsetM,
-          ego.speedMs,
+          ego,
+          snapshots,
           traffic,
+          totalLength,
+          lineState.upcomingCornerSign,
+          lineState.nearestSample.lateralOffset,
+          this.raceElapsedSec,
+          opp.initialGridLateralM,
           diffScaling,
           opp.driver.profile,
+          opp.telemetry.brake > 0.25,
         );
-        overtakingState = overtake.state;
 
-        if (overtake.desiredLateralOffsetM !== null) {
-          targetLat = overtake.desiredLateralOffsetM;
-          behaviour = 'overtaking';
-        } else {
-          const defense = opp.defending.update(
-            dt,
-            opp.telemetry.brake > 0.25,
-            lineState.upcomingCornerSign,
-            traffic,
-            diffScaling,
-            opp.driver.profile,
-          );
-          defensiveState = defense.state;
-          if (defense.desiredLateralOffsetM !== null) {
-            targetLat = defense.desiredLateralOffsetM;
-            behaviour = 'defending';
-          } else if (traffic.collisionRisk > 0.35) {
-            behaviour = 'avoiding';
-          } else if (traffic.trafficSpeedCapMs !== null) {
-            behaviour = 'following';
-          }
-        }
+        decisionCtx = {
+          targetLateralOffsetM: planned.targetLateralOffsetM,
+          speedMultiplier: planned.speedMultiplier,
+          trafficSpeedCapMs: planned.trafficSpeedCapMs,
+          behaviour: planned.behaviour,
+          nearbyVehicleId: traffic.nearestId,
+          nearbyDistanceM: traffic.nearestDistM,
+          overtakingState: planned.overtakingState,
+          defensiveState: planned.defensiveState,
+          collisionRisk: planned.collisionRisk,
+          recoveryActive: false,
+          emergencyBrake: planned.emergencyBrake,
+          overrideSteer: null,
+          overrideReverse: 0,
+        };
       }
-
-      const decisionCtx: AIDecisionContext = {
-        targetLateralOffsetM: targetLat,
-        trafficSpeedCapMs: traffic.trafficSpeedCapMs,
-        behaviour,
-        nearbyVehicleId: traffic.nearestId,
-        nearbyDistanceM: traffic.nearestDistM,
-        overtakingState,
-        defensiveState,
-        collisionRisk: traffic.collisionRisk,
-        recoveryActive: recovery.active,
-        emergencyBrake: traffic.emergencyBrake,
-        overrideSteer: recovery.overrideSteer,
-        overrideReverse: recovery.overrideReverse,
-      };
 
       opp.telemetry = opp.driver.step(dt, decisionCtx);
       opp.debug = opp.driver.getDebugTelemetry();

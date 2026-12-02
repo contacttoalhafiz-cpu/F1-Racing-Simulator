@@ -29,6 +29,7 @@ function createSeededRng(seed: number): () => number {
 
 export interface AIDecisionContext {
   targetLateralOffsetM: number;
+  speedMultiplier?: number;
   trafficSpeedCapMs: number | null;
   behaviour: AIBehaviourState;
   nearbyVehicleId: string | null;
@@ -203,7 +204,7 @@ export class AIDriver {
       ctx.trafficSpeedCapMs,
       this.activeMistakeBias,
     );
-    targetSpeedMs = plan.targetSpeedMs;
+    targetSpeedMs = plan.targetSpeedMs * (ctx.speedMultiplier ?? 1.0);
     requiredBrake = Math.max(plan.requiredBrake01, ctx.emergencyBrake);
     if (this.decisionTimerSec >= 0.05) {
       this.decisionTimerSec = 0;

@@ -1728,6 +1728,142 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
   }
 
+  // 81. Side-by-side cornering reservation (two cars remain separated through Turn 1)
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 1,
+      difficulty: 80,
+      playerGridSlot: 1, // P1 & P2 side-by-side into Turn 1
+      mistakesEnabled: false,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+    player.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      stabilityControl: 'medium',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    let minSep = Infinity;
+    for (let i = 0; i < 16 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, ZERO_INPUTS);
+      mgr.step(1 / 60, player, pTel);
+      const opp = mgr.getOpponents()[0];
+      const d = Math.hypot(
+        pTel.rawPosition[0] - opp.telemetry.rawPosition[0],
+        pTel.rawPosition[2] - opp.telemetry.rawPosition[2],
+      );
+      if (d < minSep) minSep = d;
+    }
+    checks.push({
+      name: '81. Side-by-side cornering reservation (no forced apex convergence)',
+      passed: minSep > 2.0,
+      detail: `minCenterSep=${minSep.toFixed(2)}m`,
+    });
+  }
+
+  // 82. Traffic-aware player driving assistance avoids slower car ahead
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 1,
+      difficulty: 15, // Slow AI ahead in P1
+      playerGridSlot: 2, // Assisted player starts P2 behind
+      mistakesEnabled: false,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+    player.setDrivingAssistSettings({
+      preset: 'full',
+      steering: 'full',
+      braking: 'full',
+      throttle: 'full',
+      stabilityControl: 'medium',
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    let minSep = Infinity;
+    for (let i = 0; i < 30 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, ZERO_INPUTS);
+      mgr.step(1 / 60, player, pTel);
+      const opp = mgr.getOpponents()[0];
+      const d = Math.hypot(
+        pTel.rawPosition[0] - opp.telemetry.rawPosition[0],
+        pTel.rawPosition[2] - opp.telemetry.rawPosition[2],
+      );
+      if (d < minSep) minSep = d;
+    }
+    const playerPos = mgr.getStandings().find((s) => s.isPlayer)?.position ?? 2;
+    checks.push({
+      name: '82. Traffic-aware player Full assist overtakes slower AI safely',
+      passed: playerPos === 1 && minSep > 1.8,
+      detail: `playerPos=P${playerPos}, minSep=${minSep.toFixed(2)}m`,
+    });
+  }
+
+  // 83. Aerodynamic slipstream drag reduction increases straight-line speed
+  {
+    const eClean = new VehiclePhysicsEngine(trackData);
+    const eDraft = new VehiclePhysicsEngine(trackData);
+    eDraft.setSlipstreamDragScale(0.87);
+    let tClean = eClean.stepFrame(0, ZERO_INPUTS);
+    let tDraft = eDraft.stepFrame(0, ZERO_INPUTS);
+    for (let i = 0; i < 8 * 60; i++) {
+      tClean = eClean.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+      tDraft = eDraft.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+    }
+    checks.push({
+      name: '83. Aerodynamic slipstream drag reduction boosts top speed',
+      passed: tDraft.speedKmh > tClean.speedKmh + 2.0,
+      detail: `clean=${tClean.speedKmh.toFixed(1)}km/h, slipstream=${tDraft.speedKmh.toFixed(1)}km/h`,
+    });
+  }
+
+  // 84. Multi-car 11-car pack racecraft stability (zero severe collisions or off-track)
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 10,
+      difficulty: 70,
+      playerGridSlot: 11,
+      mistakesEnabled: true,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+    let severe = 0;
+    let offTrack = 0;
+    for (let i = 0; i < 25 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, { throttle: 0.4, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(1 / 60, player, pTel);
+      const opps = mgr.getOpponents();
+      for (let a = 0; a < opps.length; a++) {
+        if (opps[a].telemetry.lapTiming?.offTrackWarning) offTrack += 1;
+        for (let b = a + 1; b < opps.length; b++) {
+          const d = Math.hypot(
+            opps[a].telemetry.rawPosition[0] - opps[b].telemetry.rawPosition[0],
+            opps[a].telemetry.rawPosition[2] - opps[b].telemetry.rawPosition[2],
+          );
+          if (d < 1.7) severe += 1;
+        }
+      }
+    }
+    checks.push({
+      name: '84. 11-car pack racecraft stability (zero severe collisions/off-track)',
+      passed: severe === 0 && offTrack === 0,
+      detail: `severe=${severe}, offTrack=${offTrack}`,
+    });
+  }
+
   return {
     passed: checks.every((c) => c.passed),
     checks,
