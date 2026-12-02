@@ -27,6 +27,7 @@ export interface CameraAudioProfile {
 export interface AudioSettings {
   masterVolume: number;
   engineVolume: number;
+  opponentEngineVolume: number;
   transmissionVolume: number;
   tyresVolume: number;
   windVolume: number;
@@ -40,6 +41,7 @@ export interface AudioSettings {
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   masterVolume: 0.85,
   engineVolume: 0.85,
+  opponentEngineVolume: 0.72,
   transmissionVolume: 0.75,
   tyresVolume: 0.8,
   windVolume: 0.65,

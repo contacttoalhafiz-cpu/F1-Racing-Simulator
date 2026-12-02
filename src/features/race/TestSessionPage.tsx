@@ -26,7 +26,9 @@ import { useAudioStore } from '@/store/useAudioStore';
 import { audioManager } from '@/game/audio/AudioManager';
 import { CircuitMinimap } from './CircuitMinimap';
 import {
+  AIDebugDrawer,
   DrivingTelemetryCluster,
+  LeaderboardPanel,
   PhysicsDebugDrawer,
   SyncDiagnosticsDrawer,
   TimingPanel,
@@ -84,6 +86,7 @@ export function TestSessionPage() {
     audioManager.applySettings({
       masterVolume: audioSettings.masterVolume,
       engineVolume: audioSettings.engineVolume,
+      opponentEngineVolume: audioSettings.opponentEngineVolume,
       transmissionVolume: audioSettings.transmissionVolume,
       tyresVolume: audioSettings.tyresVolume,
       windVolume: audioSettings.windVolume,
@@ -96,6 +99,7 @@ export function TestSessionPage() {
   }, [
     audioSettings.masterVolume,
     audioSettings.engineVolume,
+    audioSettings.opponentEngineVolume,
     audioSettings.transmissionVolume,
     audioSettings.tyresVolume,
     audioSettings.windVolume,
@@ -330,6 +334,9 @@ export function TestSessionPage() {
           <TimingPanel />
         </div>
       </header>
+
+      <LeaderboardPanel />
+      <AIDebugDrawer />
 
       {developerMode && debugOverlayEnabled && (
         <aside className="test-session__debug-drawer" aria-label="Cockpit Debug Inspector">

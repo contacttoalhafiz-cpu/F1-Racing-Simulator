@@ -13,22 +13,31 @@ export interface VehicleMaterialSet {
   suspension: THREE.MeshStandardMaterial;
   cockpitPadding: THREE.MeshStandardMaterial;
   mirrorGlass: THREE.MeshStandardMaterial;
+  mirrorLeft: THREE.MeshBasicMaterial;
+  mirrorRight: THREE.MeshBasicMaterial;
   steeringDisplay: THREE.MeshStandardMaterial;
   ledAccent: THREE.MeshStandardMaterial;
+}
+
+export interface VehicleLiveryColors {
+  primaryColor: string;
+  accentColor: string;
 }
 
 /**
  * Creates a reusable set of physically based materials for the AV-01 Formula.
  */
-export function createVehicleMaterials(): VehicleMaterialSet {
+export function createVehicleMaterials(livery?: VehicleLiveryColors): VehicleMaterialSet {
+  const primary = livery?.primaryColor ?? '#d4120e';
+  const accent = livery?.accentColor ?? '#f1f5f9';
   return {
     bodyRed: new THREE.MeshStandardMaterial({
-      color: '#d4120e',
+      color: primary,
       roughness: 0.22,
       metalness: 0.18,
     }),
     bodyWhite: new THREE.MeshStandardMaterial({
-      color: '#f1f5f9',
+      color: accent,
       roughness: 0.28,
       metalness: 0.1,
     }),
@@ -81,6 +90,12 @@ export function createVehicleMaterials(): VehicleMaterialSet {
       color: '#cbd5e1',
       roughness: 0.06,
       metalness: 0.96,
+    }),
+    mirrorLeft: new THREE.MeshBasicMaterial({
+      color: '#94a3b8',
+    }),
+    mirrorRight: new THREE.MeshBasicMaterial({
+      color: '#94a3b8',
     }),
     steeringDisplay: new THREE.MeshStandardMaterial({
       color: '#0f172a',

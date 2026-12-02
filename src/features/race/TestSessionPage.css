@@ -257,6 +257,87 @@
   color: #f87171;
 }
 
+/* === Upper-Left EA F1-Inspired Leaderboard === */
+.f1-leaderboard {
+  position: absolute;
+  top: 78px;
+  left: 18px;
+  z-index: 10;
+  width: 210px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(11, 15, 23, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  font-family: var(--font-mono);
+}
+
+.f1-leaderboard__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+}
+
+.f1-leaderboard__toggle {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  color: #e2e8f0;
+  font-size: 0.56rem;
+  padding: 1px 5px;
+  cursor: pointer;
+}
+
+.f1-leaderboard__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.f1-leaderboard__row {
+  display: grid;
+  grid-template-columns: 18px 4px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  color: #e2e8f0;
+  transition: background 160ms ease;
+}
+
+.f1-leaderboard__row.is-player {
+  background: rgba(225, 6, 0, 0.24);
+  border: 1px solid rgba(225, 6, 0, 0.55);
+  font-weight: 700;
+}
+
+.f1-leaderboard__pos {
+  text-align: right;
+  color: #94a3b8;
+}
+
+.f1-leaderboard__bar {
+  width: 4px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.f1-leaderboard__abbr {
+  letter-spacing: 0.04em;
+}
+
+.f1-leaderboard__gap {
+  font-size: 0.62rem;
+  color: #cbd5e1;
+}
+
 /* === Bottom HUD Container === */
 .test-session__hud-bottom {
   position: absolute;

@@ -119,10 +119,10 @@ export function VehicleHalo({
             <mesh position={[0, 0, 0.032]} material={materials.carbon}>
               <boxGeometry args={[0.124, 0.052, 0.008]} />
             </mesh>
-            {/* Separate mirror display mesh (pending future render texture) */}
+            {/* Separate mirror display mesh (receives live render texture in cockpit view) */}
             <mesh
               position={[0, 0, 0.037]}
-              material={materials.mirrorGlass}
+              material={isLeft ? materials.mirrorLeft : materials.mirrorRight}
               name={isLeft ? 'mirror-display-left' : 'mirror-display-right'}
             >
               <planeGeometry args={[0.112, 0.042]} />

@@ -2,13 +2,18 @@ import type { InspectionCameraMode } from '@/data/gameConfig';
 import type { VehicleTelemetryState } from '@/game/physics/types';
 import { AudioAssetLoader } from './AudioAssetLoader';
 import {
+  CAMERA_AUDIO_PROFILES,
   type AudioSettings,
   DEFAULT_AUDIO_SETTINGS,
   resolveCameraAudioProfile,
 } from './AudioConfig';
 import { EngineAudio } from './EngineAudio';
 import { EnvironmentAudio } from './EnvironmentAudio';
-import { SpatialAudioEmitter } from './SpatialAudio';
+import {
+  computeDistanceAttenuation,
+  computeDopplerPitchRatio,
+  SpatialAudioEmitter,
+} from './SpatialAudio';
 import { SurfaceAudio } from './SurfaceAudio';
 import { TransmissionAudio } from './TransmissionAudio';
 import { TyreAudio } from './TyreAudio';
@@ -33,6 +38,7 @@ class AudioManager {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private engineBus: GainNode | null = null;
+  private opponentEngineBus: GainNode | null = null;
   private transmissionBus: GainNode | null = null;
   private tyresBus: GainNode | null = null;
   private windBus: GainNode | null = null;
@@ -42,6 +48,10 @@ class AudioManager {
 
   private playerSpatial: SpatialAudioEmitter | null = null;
   private engineAudio: EngineAudio | null = null;
+  private opponentPool: Array<{
+    spatial: SpatialAudioEmitter;
+    engine: EngineAudio;
+  }> = [];
   private transmissionAudio: TransmissionAudio | null = null;
   private tyreAudio: TyreAudio | null = null;
   private surfaceAudio: SurfaceAudio | null = null;
@@ -74,6 +84,7 @@ class AudioManager {
 
       this.masterGain = this.ctx.createGain();
       this.engineBus = this.ctx.createGain();
+      this.opponentEngineBus = this.ctx.createGain();
       this.transmissionBus = this.ctx.createGain();
       this.tyresBus = this.ctx.createGain();
       this.windBus = this.ctx.createGain();
@@ -82,6 +93,7 @@ class AudioManager {
       this.uiBus = this.ctx.createGain();
 
       this.engineBus.connect(this.masterGain);
+      this.opponentEngineBus.connect(this.masterGain);
       this.transmissionBus.connect(this.masterGain);
       this.tyresBus.connect(this.masterGain);
       this.windBus.connect(this.masterGain);
@@ -136,6 +148,22 @@ class AudioManager {
       this.tyreAudio.start();
       this.surfaceAudio.start();
       this.environmentAudio.start();
+
+      // Pool of up to 4 prioritized spatial AI engine emitters
+      if (this.opponentEngineBus) {
+        this.opponentPool = [];
+        for (let i = 0; i < 4; i++) {
+          const spatial = new SpatialAudioEmitter(
+            this.ctx,
+            `ai-slot-${i}`,
+            this.opponentEngineBus,
+          );
+          spatial.setSpatialEnabled(this.settings.spatialAudioEnabled, this.opponentEngineBus);
+          const engine = new EngineAudio(this.ctx, this.loader, spatial.input);
+          engine.start();
+          this.opponentPool.push({ spatial, engine });
+        }
+      }
     }
   }
 
@@ -148,6 +176,11 @@ class AudioManager {
     this.surfaceAudio?.dispose();
     this.environmentAudio?.dispose();
     this.playerSpatial?.dispose();
+    for (const ch of this.opponentPool) {
+      ch.engine.dispose();
+      ch.spatial.dispose();
+    }
+    this.opponentPool = [];
 
     this.engineAudio = null;
     this.transmissionAudio = null;
@@ -163,6 +196,7 @@ class AudioManager {
 
     if (paused) {
       this.engineAudio?.silence();
+      for (const ch of this.opponentPool) ch.engine.silence();
       this.transmissionAudio?.silence();
       this.tyreAudio?.silence();
       this.surfaceAudio?.silence();
@@ -182,6 +216,7 @@ class AudioManager {
 
     this.masterGain.gain.setTargetAtTime(master, now, tau);
     this.engineBus?.gain.setTargetAtTime(next.engineVolume, now, tau);
+    this.opponentEngineBus?.gain.setTargetAtTime(next.opponentEngineVolume * 0.68, now, tau);
     this.transmissionBus?.gain.setTargetAtTime(next.transmissionVolume, now, tau);
     this.tyresBus?.gain.setTargetAtTime(next.tyresVolume, now, tau);
     this.windBus?.gain.setTargetAtTime(next.windVolume, now, tau);
@@ -191,6 +226,70 @@ class AudioManager {
 
     if (this.playerSpatial && this.engineBus) {
       this.playerSpatial.setSpatialEnabled(next.spatialAudioEnabled, this.engineBus);
+    }
+    if (this.opponentEngineBus) {
+      for (const ch of this.opponentPool) {
+        ch.spatial.setSpatialEnabled(next.spatialAudioEnabled, this.opponentEngineBus);
+      }
+    }
+  }
+
+  public updateOpponents(
+    opponents: Array<{
+      posX: number;
+      posY: number;
+      posZ: number;
+      velX: number;
+      velZ: number;
+      rpm: number;
+      throttle: number;
+      brake: number;
+      speedMs: number;
+    }>,
+    cameraPos: { x: number; y: number; z: number },
+    listenerVel: { x: number; y: number; z: number },
+  ): void {
+    if (!this.ctx || !this.sessionActive || this.paused || this.opponentPool.length === 0) return;
+    if (this.ctx.state === 'suspended') return;
+
+    const now = this.ctx.currentTime;
+    const sorted = opponents
+      .map((o) => ({
+        o,
+        distSq:
+          (o.posX - cameraPos.x) ** 2 +
+          (o.posY - cameraPos.y) ** 2 +
+          (o.posZ - cameraPos.z) ** 2,
+      }))
+      .sort((a, b) => a.distSq - b.distSq);
+
+    const extProfile = CAMERA_AUDIO_PROFILES.external;
+    for (let i = 0; i < this.opponentPool.length; i++) {
+      const ch = this.opponentPool[i];
+      const item = sorted[i];
+      if (!item || item.distSq > 220 * 220) {
+        ch.engine.silence();
+        continue;
+      }
+      const o = item.o;
+      const dist = Math.sqrt(item.distSq);
+      const atten = computeDistanceAttenuation(dist, 220);
+      const doppler = computeDopplerPitchRatio(
+        { x: o.posX, y: o.posY, z: o.posZ },
+        { x: o.velX, y: 0, z: o.velZ },
+        cameraPos,
+        listenerVel,
+      );
+      ch.spatial.setPosition(o.posX, o.posY + 0.4, o.posZ, now);
+      ch.engine.update(
+        o.rpm,
+        o.throttle,
+        o.brake,
+        o.speedMs,
+        extProfile,
+        doppler,
+        atten * 0.72,
+      );
     }
   }
 

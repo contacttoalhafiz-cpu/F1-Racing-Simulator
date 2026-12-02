@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import type { InspectionCameraMode } from '@/data/gameConfig';
 import type { VehicleTelemetryState } from '@/game/physics/types';
+import type { AIDebugTelemetry } from '@/game/ai/AITelemetry';
+import type { MinimapCompetitorDot } from '@/game/ai/AIManager';
+import type { RaceStandingEntry } from '@/game/race/RacePositionTracker';
 import type { CockpitDebugOverrides } from '@/game/vehicle/types';
 
 export type EngineStatus = 'idle' | 'initializing' | 'ready' | 'error';
@@ -80,6 +83,9 @@ export interface SessionState {
   syncRenderMode: SyncRenderMode;
   cockpitDebugOverrides: CockpitDebugOverrides | null;
   telemetry: VehicleTelemetryState | null;
+  standings: RaceStandingEntry[];
+  minimapOpponents: MinimapCompetitorDot[];
+  aiDebugList: AIDebugTelemetry[];
   resetSignal: number;
   setEngineStatus: (status: EngineStatus, errorMessage?: string | null) => void;
   setInspectionCamera: (mode: InspectionCameraMode) => void;
@@ -91,6 +97,11 @@ export interface SessionState {
   setSyncRenderMode: (mode: SyncRenderMode) => void;
   setCockpitDebugOverrides: (overrides: CockpitDebugOverrides | null) => void;
   setTelemetry: (telemetry: VehicleTelemetryState | null) => void;
+  setRaceState: (
+    standings: RaceStandingEntry[],
+    minimapOpponents: MinimapCompetitorDot[],
+    aiDebugList: AIDebugTelemetry[],
+  ) => void;
   triggerVehicleReset: () => void;
   resetSession: () => void;
 }
@@ -107,6 +118,9 @@ export const useSessionStore = create<SessionState>((set) => ({
   syncRenderMode: 'interpolated',
   cockpitDebugOverrides: null,
   telemetry: null,
+  standings: [],
+  minimapOpponents: [],
+  aiDebugList: [],
   resetSignal: 0,
   setEngineStatus: (engineStatus, errorMessage = null) =>
     set({ engineStatus, errorMessage }),
@@ -119,6 +133,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   setSyncRenderMode: (syncRenderMode) => set({ syncRenderMode }),
   setCockpitDebugOverrides: (cockpitDebugOverrides) => set({ cockpitDebugOverrides }),
   setTelemetry: (telemetry) => set({ telemetry }),
+  setRaceState: (standings, minimapOpponents, aiDebugList) =>
+    set({ standings, minimapOpponents, aiDebugList }),
   triggerVehicleReset: () => set((s) => ({ resetSignal: s.resetSignal + 1 })),
   resetSession: () =>
     set({
@@ -131,5 +147,8 @@ export const useSessionStore = create<SessionState>((set) => ({
       syncRenderMode: 'interpolated',
       cockpitDebugOverrides: null,
       telemetry: null,
+      standings: [],
+      minimapOpponents: [],
+      aiDebugList: [],
     }),
 }));

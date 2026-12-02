@@ -16,6 +16,8 @@ import {
 export type RacingLineMode = 'full' | 'corners' | 'off';
 export type MinimapMode = 'dynamic' | 'full' | 'off';
 export type MinimapOrientation = 'heading-up' | 'fixed';
+export type MirrorQuality = 'off' | 'low' | 'medium' | 'high';
+export type OpponentCountOption = 0 | 5 | 10 | 15 | 19;
 
 export interface SettingsState {
   graphicsQuality: GraphicsQuality;
@@ -56,6 +58,14 @@ export interface SettingsState {
   assistStrength: number;
   assistManualOverride: boolean;
   assistHudIndicators: boolean;
+  aiEnabled: boolean;
+  aiOpponentCount: OpponentCountOption;
+  aiDifficulty: number;
+  playerGridPosition: number;
+  aiMistakesEnabled: boolean;
+  leaderboardVisible: boolean;
+  mirrorQuality: MirrorQuality;
+  aiDebugEnabled: boolean;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCockpitFov: (fov: number) => void;
@@ -94,6 +104,15 @@ export interface SettingsState {
   setAssistStrength: (strength: number) => void;
   setAssistManualOverride: (enabled: boolean) => void;
   setAssistHudIndicators: (enabled: boolean) => void;
+  setAiEnabled: (enabled: boolean) => void;
+  setAiOpponentCount: (count: OpponentCountOption) => void;
+  setAiDifficulty: (difficulty: number) => void;
+  setPlayerGridPosition: (pos: number) => void;
+  setAiMistakesEnabled: (enabled: boolean) => void;
+  setLeaderboardVisible: (visible: boolean) => void;
+  setMirrorQuality: (quality: MirrorQuality) => void;
+  setAiDebugEnabled: (enabled: boolean) => void;
+  resetAiDefaults: () => void;
   resetAssistDefaults: () => void;
   resetMinimapDefaults: () => void;
   resetHudDefaults: () => void;
@@ -135,6 +154,17 @@ const DEFAULT_ASSIST_STORE_SETTINGS = {
   assistHudIndicators: true,
 };
 
+const DEFAULT_AI_SETTINGS = {
+  aiEnabled: true,
+  aiOpponentCount: 10 as OpponentCountOption,
+  aiDifficulty: 50,
+  playerGridPosition: 11,
+  aiMistakesEnabled: true,
+  leaderboardVisible: true,
+  mirrorQuality: 'medium' as MirrorQuality,
+  aiDebugEnabled: false,
+};
+
 const DEFAULT_SETTINGS = {
   graphicsQuality: 'high' as GraphicsQuality,
   shadowsEnabled: true,
@@ -144,6 +174,7 @@ const DEFAULT_SETTINGS = {
   cockpitHeadMovement: false,
   ...DEFAULT_HUD_SETTINGS,
   ...DEFAULT_ASSIST_STORE_SETTINGS,
+  ...DEFAULT_AI_SETTINGS,
   showGrid: true,
   cameraPreset: 'overview' as CameraPreset,
   transmissionMode: 'auto' as TransmissionMode,
@@ -231,6 +262,17 @@ export const useSettingsStore = create<SettingsState>()(
         set({ assistStrength: Math.max(0, Math.min(1, assistStrength)) }),
       setAssistManualOverride: (assistManualOverride) => set({ assistManualOverride }),
       setAssistHudIndicators: (assistHudIndicators) => set({ assistHudIndicators }),
+      setAiEnabled: (aiEnabled) => set({ aiEnabled }),
+      setAiOpponentCount: (aiOpponentCount) => set({ aiOpponentCount }),
+      setAiDifficulty: (aiDifficulty) =>
+        set({ aiDifficulty: Math.max(0, Math.min(110, Math.round(aiDifficulty))) }),
+      setPlayerGridPosition: (playerGridPosition) =>
+        set({ playerGridPosition: Math.max(1, Math.min(20, Math.round(playerGridPosition))) }),
+      setAiMistakesEnabled: (aiMistakesEnabled) => set({ aiMistakesEnabled }),
+      setLeaderboardVisible: (leaderboardVisible) => set({ leaderboardVisible }),
+      setMirrorQuality: (mirrorQuality) => set({ mirrorQuality }),
+      setAiDebugEnabled: (aiDebugEnabled) => set({ aiDebugEnabled }),
+      resetAiDefaults: () => set(DEFAULT_AI_SETTINGS),
       resetAssistDefaults: () => set(DEFAULT_ASSIST_STORE_SETTINGS),
       resetMinimapDefaults: () => set(DEFAULT_MINIMAP_SETTINGS),
       resetHudDefaults: () => set(DEFAULT_HUD_SETTINGS),

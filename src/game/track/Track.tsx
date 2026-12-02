@@ -8,6 +8,7 @@ import {
 } from '@/game/engine/CameraRig';
 import { InputManager } from '@/game/physics/InputManager';
 import { VehiclePhysicsEngine } from '@/game/physics/VehiclePhysicsEngine';
+import { AIManager } from '@/game/ai/AIManager';
 import { FormulaCar } from '@/game/vehicle/FormulaCar';
 import type { VehicleRigRefs } from '@/game/vehicle/types';
 import {
@@ -50,6 +51,7 @@ export const Track = memo(function Track() {
   const isPaused = useSessionStore((s) => s.isPaused);
   const resetSignal = useSessionStore((s) => s.resetSignal);
   const setTelemetry = useSessionStore((s) => s.setTelemetry);
+  const setRaceState = useSessionStore((s) => s.setRaceState);
   const setIsPaused = useSessionStore((s) => s.setIsPaused);
   const setInspectionCamera = useSessionStore((s) => s.setInspectionCamera);
 
@@ -64,13 +66,57 @@ export const Track = memo(function Track() {
   const stabilityControl = useSettingsStore((s) => s.stabilityControl);
   const assistStrength = useSettingsStore((s) => s.assistStrength);
   const assistManualOverride = useSettingsStore((s) => s.assistManualOverride);
+  const aiEnabled = useSettingsStore((s) => s.aiEnabled);
+  const aiOpponentCount = useSettingsStore((s) => s.aiOpponentCount);
+  const aiDifficulty = useSettingsStore((s) => s.aiDifficulty);
+  const playerGridPosition = useSettingsStore((s) => s.playerGridPosition);
+  const aiMistakesEnabled = useSettingsStore((s) => s.aiMistakesEnabled);
+  const mirrorQuality = useSettingsStore((s) => s.mirrorQuality);
 
   const physics = useMemo(() => new VehiclePhysicsEngine(trackData), [trackData]);
+  const aiManager = useMemo(
+    () =>
+      new AIManager(trackData, {
+        enabled: useSettingsStore.getState().aiEnabled,
+        opponentCount: useSettingsStore.getState().aiOpponentCount,
+        difficulty: useSettingsStore.getState().aiDifficulty,
+        playerGridSlot: useSettingsStore.getState().playerGridPosition,
+        mistakesEnabled: useSettingsStore.getState().aiMistakesEnabled,
+      }),
+    [trackData],
+  );
+  const aiCarRefs = useRef<Array<VehicleRigRefs | null>>([]);
   const inputManager = useMemo(() => new InputManager(), []);
   const hudTimerRef = useRef(0);
   const renderFrameRef = useRef(0);
   const camForwardRef = useRef(new THREE.Vector3());
   const camUpRef = useRef(new THREE.Vector3());
+  const mirrorPosRef = useRef(new THREE.Vector3());
+  const mirrorQuatRef = useRef(new THREE.Quaternion());
+  const mirrorCamLeft = useMemo(() => new THREE.PerspectiveCamera(42, 2.3, 0.25, 220), []);
+  const mirrorCamRight = useMemo(() => new THREE.PerspectiveCamera(42, 2.3, 0.25, 220), []);
+
+  const mirrorTargets = useMemo(() => {
+    if (mirrorQuality === 'off') return null;
+    const [w, h] =
+      mirrorQuality === 'high' ? [384, 168] : mirrorQuality === 'medium' ? [256, 112] : [144, 64];
+    const left = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+    const right = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+    left.texture.wrapS = THREE.RepeatWrapping;
+    left.texture.repeat.x = -1;
+    left.texture.offset.x = 1;
+    right.texture.wrapS = THREE.RepeatWrapping;
+    right.texture.repeat.x = -1;
+    right.texture.offset.x = 1;
+    return { left, right };
+  }, [mirrorQuality]);
+
+  useEffect(() => {
+    return () => {
+      mirrorTargets?.left.dispose();
+      mirrorTargets?.right.dispose();
+    };
+  }, [mirrorTargets]);
   const chaseStateRef = useRef<ChaseRuntimeState>({
     initialized: false,
     yaw: trackData.carSpawn.rotationY,
@@ -111,19 +157,53 @@ export const Track = memo(function Track() {
   }, [inputManager, steeringSensitivity]);
 
   useEffect(() => {
-    if (resetSignal > 0) {
+    const rebuilt = aiManager.updateSettings({
+      enabled: aiEnabled,
+      opponentCount: aiOpponentCount,
+      difficulty: aiDifficulty,
+      playerGridSlot: playerGridPosition,
+      mistakesEnabled: aiMistakesEnabled,
+    });
+    if (rebuilt) {
+      const pSpawn = aiManager.getPlayerSpawn();
+      physics.setGridSpawn(pSpawn.position, pSpawn.rotationY);
       physics.resetToGrid();
       inputManager.reset();
       chaseStateRef.current.initialized = false;
+      setRaceState([], [], []);
     }
-  }, [physics, inputManager, resetSignal]);
+  }, [
+    aiManager,
+    physics,
+    inputManager,
+    setRaceState,
+    aiEnabled,
+    aiOpponentCount,
+    aiDifficulty,
+    playerGridPosition,
+    aiMistakesEnabled,
+  ]);
+
+  useEffect(() => {
+    if (resetSignal > 0) {
+      const pSpawn = aiManager.getPlayerSpawn();
+      physics.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+      physics.resetToGrid();
+      aiManager.resetAll();
+      inputManager.reset();
+      chaseStateRef.current.initialized = false;
+    }
+  }, [physics, aiManager, inputManager, resetSignal]);
 
   useEffect(() => {
     inputManager.setCallbacks({
       onUpshift: () => physics.upshift(),
       onDownshift: () => physics.downshift(),
       onReset: () => {
+        const pSpawn = aiManager.getPlayerSpawn();
+        physics.setGridSpawn(pSpawn.position, pSpawn.rotationY);
         physics.resetToGrid();
+        aiManager.resetAll();
         inputManager.reset();
         chaseStateRef.current.initialized = false;
       },
@@ -156,7 +236,7 @@ export const Track = memo(function Track() {
     liveVehiclePose.lateralG = 0;
   }, [trackData]);
 
-  useFrame(({ camera }, delta) => {
+  useFrame(({ gl, scene, camera }, delta) => {
     const sessionState = useSessionStore.getState();
     const settingsState = useSettingsStore.getState();
 
@@ -180,8 +260,9 @@ export const Track = memo(function Track() {
     // 1. Read input
     const inputs = inputManager.sample(delta, physics.getSpeedMs() * 3.6);
 
-    // 2. Advance fixed-timestep physics
+    // 2. Advance fixed-timestep physics (player + AI opponents)
     const state = physics.stepFrame(delta, inputs);
+    aiManager.step(delta, physics, state);
 
     // 3. Calculate single authoritative render pose (interpolated vs raw diagnostic mode)
     const useRaw = sessionState.syncRenderMode === 'raw';
@@ -240,6 +321,38 @@ export const Track = memo(function Track() {
       }
     }
 
+    // 4b. Apply visual transforms to AI opponent cars
+    const opps = aiManager.getOpponents();
+    for (let i = 0; i < opps.length; i++) {
+      const opp = opps[i];
+      const aiRig = aiCarRefs.current[i];
+      if (!aiRig) continue;
+      const aiState = opp.telemetry;
+      if (aiRig.chassisRoot) {
+        aiRig.chassisRoot.position.set(
+          aiState.position[0],
+          aiState.position[1],
+          aiState.position[2],
+        );
+        aiRig.chassisRoot.quaternion.set(
+          aiState.quaternion[0],
+          aiState.quaternion[1],
+          aiState.quaternion[2],
+          aiState.quaternion[3],
+        );
+        aiRig.chassisRoot.updateMatrixWorld(true);
+      }
+      if (aiRig.frontLeftSteer) aiRig.frontLeftSteer.rotation.y = aiState.wheels.fl.steerRad;
+      if (aiRig.frontRightSteer) aiRig.frontRightSteer.rotation.y = aiState.wheels.fr.steerRad;
+      (['fl', 'fr', 'rl', 'rr'] as const).forEach((id) => {
+        const spinGroup = aiRig.wheelSpin[id];
+        if (spinGroup) {
+          spinGroup.rotation.x = aiState.wheels[id].rotationRad;
+          spinGroup.position.y = aiState.wheels[id].compressionMeters - 0.02;
+        }
+      });
+    }
+
     // 6. Synchronously update camera from authoritative chassis / pose
     updateDrivenCamera(
       camera,
@@ -264,6 +377,91 @@ export const Track = memo(function Track() {
       camUpRef.current,
       delta,
     );
+    if (opps.length > 0) {
+      const pw = physics.getWorldState();
+      audioManager.updateOpponents(
+        opps.map((o) => {
+          const ow = o.driver.physics.getWorldState();
+          return {
+            posX: ow.posX,
+            posY: ow.posY,
+            posZ: ow.posZ,
+            velX: ow.velX,
+            velZ: ow.velZ,
+            rpm: o.telemetry.rpm,
+            throttle: o.telemetry.throttle,
+            brake: o.telemetry.brake,
+            speedMs: o.telemetry.speedMs,
+          };
+        }),
+        camera.position,
+        { x: pw.velX, y: 0, z: pw.velZ },
+      );
+    }
+
+    // 6c. Functional cockpit side mirrors (only in cockpit camera when enabled)
+    if (
+      rig?.mirrorLeftMaterial &&
+      rig?.mirrorRightMaterial &&
+      rig.mirrorCameraLeft &&
+      rig.mirrorCameraRight
+    ) {
+      const mirrorsActive =
+        sessionState.inspectionCamera === 'cockpit' && mirrorTargets !== null;
+      if (mirrorsActive && mirrorTargets) {
+        const cadence =
+          settingsState.mirrorQuality === 'high'
+            ? 1
+            : settingsState.mirrorQuality === 'medium'
+              ? 2
+              : 3;
+        if (renderFrameRef.current % cadence === 0) {
+          rig.mirrorLeftMaterial.visible = false;
+          rig.mirrorRightMaterial.visible = false;
+
+          rig.mirrorCameraLeft.getWorldPosition(mirrorPosRef.current);
+          rig.mirrorCameraLeft.getWorldQuaternion(mirrorQuatRef.current);
+          mirrorCamLeft.position.copy(mirrorPosRef.current);
+          mirrorCamLeft.quaternion.copy(mirrorQuatRef.current);
+          mirrorCamLeft.updateMatrixWorld();
+
+          rig.mirrorCameraRight.getWorldPosition(mirrorPosRef.current);
+          rig.mirrorCameraRight.getWorldQuaternion(mirrorQuatRef.current);
+          mirrorCamRight.position.copy(mirrorPosRef.current);
+          mirrorCamRight.quaternion.copy(mirrorQuatRef.current);
+          mirrorCamRight.updateMatrixWorld();
+
+          const prevTarget = gl.getRenderTarget();
+          gl.setRenderTarget(mirrorTargets.left);
+          gl.clear();
+          gl.render(scene, mirrorCamLeft);
+          gl.setRenderTarget(mirrorTargets.right);
+          gl.clear();
+          gl.render(scene, mirrorCamRight);
+          gl.setRenderTarget(prevTarget);
+
+          rig.mirrorLeftMaterial.visible = true;
+          rig.mirrorRightMaterial.visible = true;
+          if (rig.mirrorLeftMaterial.map !== mirrorTargets.left.texture) {
+            rig.mirrorLeftMaterial.map = mirrorTargets.left.texture;
+            rig.mirrorLeftMaterial.color.set('#ffffff');
+            rig.mirrorLeftMaterial.needsUpdate = true;
+          }
+          if (rig.mirrorRightMaterial.map !== mirrorTargets.right.texture) {
+            rig.mirrorRightMaterial.map = mirrorTargets.right.texture;
+            rig.mirrorRightMaterial.color.set('#ffffff');
+            rig.mirrorRightMaterial.needsUpdate = true;
+          }
+        }
+      } else if (rig.mirrorLeftMaterial.map !== null) {
+        rig.mirrorLeftMaterial.map = null;
+        rig.mirrorLeftMaterial.color.set('#94a3b8');
+        rig.mirrorLeftMaterial.needsUpdate = true;
+        rig.mirrorRightMaterial.map = null;
+        rig.mirrorRightMaterial.color.set('#94a3b8');
+        rig.mirrorRightMaterial.needsUpdate = true;
+      }
+    }
 
     // 7. Update runtime synchronization diagnostics
     liveSyncDiagnostics.renderFrame = renderFrameRef.current;
@@ -296,8 +494,18 @@ export const Track = memo(function Track() {
     if (hudTimerRef.current >= 0.05) {
       hudTimerRef.current = 0;
       setTelemetry(state);
+      if (opps.length > 0) {
+        setRaceState(
+          aiManager.getStandings(),
+          aiManager.getMinimapDots(),
+          settingsState.aiDebugEnabled ? opps.map((o) => o.debug) : [],
+        );
+      }
     }
   });
+
+  const playerSpawn = aiManager.getPlayerSpawn();
+  const aiOpponents = aiManager.getOpponents();
 
   return (
     <group name="apex-valley-circuit">
@@ -309,9 +517,27 @@ export const Track = memo(function Track() {
       <PitLane trackData={trackData} />
       <FormulaCar
         ref={carRef}
-        initialPosition={trackData.carSpawn.position}
-        initialRotationY={trackData.carSpawn.rotationY}
+        initialPosition={playerSpawn.position}
+        initialRotationY={playerSpawn.rotationY}
       />
+      {aiOpponents.map((opp, idx) => {
+        const slot =
+          trackData.startingGrid[opp.gridSlot - 1] ?? trackData.carSpawn;
+        return (
+          <FormulaCar
+            key={opp.driver.profile.id}
+            ref={(el) => {
+              aiCarRefs.current[idx] = el;
+            }}
+            initialPosition={slot.position}
+            initialRotationY={slot.rotationY}
+            livery={{
+              primaryColor: opp.driver.profile.primaryColor,
+              accentColor: opp.driver.profile.accentColor,
+            }}
+          />
+        );
+      })}
     </group>
   );
 });

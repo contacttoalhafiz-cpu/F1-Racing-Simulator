@@ -17,7 +17,11 @@ import { VehicleCockpit } from './VehicleCockpit';
 import { VEHICLE_CONFIG } from './VehicleConfig';
 import { VehicleDebugMarkers } from './VehicleDebugMarkers';
 import { VehicleHalo } from './VehicleHalo';
-import { createVehicleMaterials, disposeVehicleMaterials } from './VehicleMaterials';
+import {
+  createVehicleMaterials,
+  disposeVehicleMaterials,
+  type VehicleLiveryColors,
+} from './VehicleMaterials';
 import { getLocalCockpitMount } from './VehicleMounts';
 import { VehicleSuspension } from './VehicleSuspension';
 import { VehicleWheel } from './VehicleWheel';
@@ -25,6 +29,7 @@ import { VehicleWheel } from './VehicleWheel';
 export interface FormulaCarProps {
   initialPosition?: [number, number, number];
   initialRotationY?: number;
+  livery?: VehicleLiveryColors;
 }
 
 /**
@@ -35,13 +40,23 @@ export interface FormulaCarProps {
  */
 export const FormulaCar = memo(
   forwardRef<VehicleRigRefs, FormulaCarProps>(function FormulaCar(
-    { initialPosition = [0, 0, 0], initialRotationY = 0 },
+    { initialPosition = [0, 0, 0], initialRotationY = 0, livery },
     ref,
   ) {
     const shadowsEnabled = useSettingsStore((state) => state.shadowsEnabled);
     const debugOverlayEnabled = useSessionStore((state) => state.debugOverlayEnabled);
     const cockpitDebugOverrides = useSessionStore((state) => state.cockpitDebugOverrides);
-    const materials = useMemo(() => createVehicleMaterials(), []);
+    const liveryPrimary = livery?.primaryColor;
+    const liveryAccent = livery?.accentColor;
+    const materials = useMemo(
+      () =>
+        createVehicleMaterials(
+          liveryPrimary && liveryAccent
+            ? { primaryColor: liveryPrimary, accentColor: liveryAccent }
+            : undefined,
+        ),
+      [liveryPrimary, liveryAccent],
+    );
 
     useEffect(() => {
       return () => {
@@ -102,8 +117,10 @@ export const FormulaCar = memo(
         rearWingFlap: rearWingFlapRef.current,
         mirrorCameraLeft: mirrorCameraLeftRef.current,
         mirrorCameraRight: mirrorCameraRightRef.current,
+        mirrorLeftMaterial: materials.mirrorLeft,
+        mirrorRightMaterial: materials.mirrorRight,
       }),
-      [],
+      [materials],
     );
 
     return (

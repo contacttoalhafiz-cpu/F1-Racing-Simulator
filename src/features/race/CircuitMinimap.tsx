@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import type { BuiltTrackData } from '@/game/track/TrackBuilder';
-import { liveVehiclePose } from '@/store/useSessionStore';
+import { liveVehiclePose, useSessionStore } from '@/store/useSessionStore';
 import { type MinimapOrientation, useSettingsStore } from '@/store/useSettingsStore';
 
 export interface MinimapOpponent {
@@ -159,6 +159,7 @@ export const CircuitMinimap = memo(function CircuitMinimap({
   const minimapShowSectors = useSettingsStore((s) => s.minimapShowSectors);
 
   const projection = useMemo(() => buildMinimapProjection(trackData), [trackData]);
+  const minimapOpponents = useSessionStore((s) => s.minimapOpponents);
   const worldGroupRef = useRef<SVGGElement>(null);
   const playerMarkerRef = useRef<SVGGElement>(null);
   const smoothedYawRef = useRef<number>(liveVehiclePose.yaw);
@@ -298,17 +299,26 @@ export const CircuitMinimap = memo(function CircuitMinimap({
             strokeDasharray={isDynamic ? '4 4' : '6 6'}
           />
 
-          {/* Future AI opponent markers */}
-          {opponents.map((opp) => (
+          {/* Live AI opponent markers */}
+          {(opponents.length > 0
+            ? opponents
+            : minimapOpponents.map((o) => ({
+                id: o.id,
+                position: [o.x, 0, o.z] as [number, number, number],
+                color: o.color,
+                selected: false,
+                inPitLane: false,
+              }))
+          ).map((opp) => (
             <g
               key={opp.id}
               transform={`translate(${opp.position[0].toFixed(1)}, ${opp.position[2].toFixed(1)})`}
             >
               <circle
-                r={isDynamic ? 14 : 22}
+                r={isDynamic ? 6.5 : 18}
                 fill={opp.color}
-                stroke={opp.selected ? '#facc15' : '#0f172a'}
-                strokeWidth={opp.selected ? 5 : 4}
+                stroke="#ffffff"
+                strokeWidth={isDynamic ? 1.5 : 4}
                 opacity={opp.inPitLane ? 0.65 : 1}
               />
             </g>

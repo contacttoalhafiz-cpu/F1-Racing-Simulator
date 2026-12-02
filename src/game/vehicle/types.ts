@@ -66,6 +66,8 @@ export interface VehicleRigRefs {
   rearWingFlap: THREE.Group | null;
   mirrorCameraLeft: THREE.Group | null;
   mirrorCameraRight: THREE.Group | null;
+  mirrorLeftMaterial?: THREE.MeshBasicMaterial;
+  mirrorRightMaterial?: THREE.MeshBasicMaterial;
 }
 
 export interface CockpitDebugOverrides {

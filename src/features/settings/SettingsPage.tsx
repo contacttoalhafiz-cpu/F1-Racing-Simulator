@@ -12,9 +12,12 @@ import {
 import {
   type MinimapMode,
   type MinimapOrientation,
+  type MirrorQuality,
+  type OpponentCountOption,
   type RacingLineMode,
   useSettingsStore,
 } from '@/store/useSettingsStore';
+import { getDifficultyCategory } from '@/game/ai/AIConfig';
 import { useAudioStore } from '@/store/useAudioStore';
 import { audioManager } from '@/game/audio/AudioManager';
 import type { AssistLevel, StabilityControlLevel } from '@/game/assist/DrivingAssistConfig';
@@ -99,6 +102,14 @@ export function SettingsPage() {
     assistStrength,
     assistManualOverride,
     assistHudIndicators,
+    aiEnabled,
+    aiOpponentCount,
+    aiDifficulty,
+    playerGridPosition,
+    aiMistakesEnabled,
+    leaderboardVisible,
+    mirrorQuality,
+    aiDebugEnabled,
     setGraphicsQuality,
     setShadowsEnabled,
     setCockpitFov,
@@ -133,6 +144,15 @@ export function SettingsPage() {
     setAssistStrength,
     setAssistManualOverride,
     setAssistHudIndicators,
+    setAiEnabled,
+    setAiOpponentCount,
+    setAiDifficulty,
+    setPlayerGridPosition,
+    setAiMistakesEnabled,
+    setLeaderboardVisible,
+    setMirrorQuality,
+    setAiDebugEnabled,
+    resetAiDefaults,
     resetAssistDefaults,
     resetMinimapDefaults,
     resetHudDefaults,
@@ -145,6 +165,7 @@ export function SettingsPage() {
     audioManager.applySettings({
       masterVolume: patch.masterVolume ?? audio.masterVolume,
       engineVolume: patch.engineVolume ?? audio.engineVolume,
+      opponentEngineVolume: patch.opponentEngineVolume ?? audio.opponentEngineVolume,
       transmissionVolume: patch.transmissionVolume ?? audio.transmissionVolume,
       tyresVolume: patch.tyresVolume ?? audio.tyresVolume,
       windVolume: patch.windVolume ?? audio.windVolume,
@@ -909,6 +930,12 @@ export function SettingsPage() {
                   ['Master Volume', audio.masterVolume, audio.setMasterVolume, 'masterVolume'],
                   ['Engine Volume', audio.engineVolume, audio.setEngineVolume, 'engineVolume'],
                   [
+                    'Opponent Engine Volume',
+                    audio.opponentEngineVolume,
+                    audio.setOpponentEngineVolume,
+                    'opponentEngineVolume',
+                  ],
+                  [
                     'Transmission Volume',
                     audio.transmissionVolume,
                     audio.setTransmissionVolume,
@@ -959,6 +986,173 @@ export function SettingsPage() {
                 }}
               >
                 Reset Audio Defaults
+              </Button>
+            </div>
+          </Panel>
+
+          <Panel
+            title="AI Opponents &amp; Race"
+            subtitle="Configure AI grid size, difficulty, cockpit mirrors and race leaderboard"
+          >
+            <div className="settings-list">
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Enable AI Opponents</div>
+                  <div className="settings-row__hint">
+                    Race against competitive AI drivers or run a solo test session
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={aiEnabled}
+                    onChange={(e) => setAiEnabled(e.target.checked)}
+                  />
+                  <span>{aiEnabled ? 'Enabled' : 'Solo'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Opponent Count</div>
+                  <div className="settings-row__hint">Select number of AI cars on the grid</div>
+                </div>
+                <div className="settings-segmented">
+                  {([0, 5, 10, 15, 19] as OpponentCountOption[]).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      className={`settings-segmented__btn ${
+                        aiOpponentCount === count ? 'is-active' : ''
+                      }`}
+                      onClick={() => setAiOpponentCount(count)}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    AI Difficulty ({aiDifficulty} · {getDifficultyCategory(aiDifficulty)})
+                  </div>
+                  <div className="settings-row__hint">
+                    Scales AI braking precision, racecraft, pace and consistency (0–110)
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={0}
+                  max={110}
+                  step={1}
+                  value={aiDifficulty}
+                  onChange={(e) => setAiDifficulty(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">
+                    Player Starting Grid (P{playerGridPosition})
+                  </div>
+                  <div className="settings-row__hint">
+                    Choose your starting slot on the 20-car staggered grid
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="settings-slider"
+                  min={1}
+                  max={20}
+                  step={1}
+                  value={playerGridPosition}
+                  onChange={(e) => setPlayerGridPosition(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">AI Mistakes</div>
+                  <div className="settings-row__hint">
+                    Allow occasional believable braking and apex imperfections
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={aiMistakesEnabled}
+                    onChange={(e) => setAiMistakesEnabled(e.target.checked)}
+                  />
+                  <span>{aiMistakesEnabled ? 'Enabled' : 'Disabled'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Race Leaderboard</div>
+                  <div className="settings-row__hint">
+                    Show EA F1-inspired position tower on the upper-left HUD
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={leaderboardVisible}
+                    onChange={(e) => setLeaderboardVisible(e.target.checked)}
+                  />
+                  <span>{leaderboardVisible ? 'Visible' : 'Hidden'}</span>
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">Cockpit Side Mirrors</div>
+                  <div className="settings-row__hint">
+                    Real-time rearward mirror rendering in cockpit camera
+                  </div>
+                </div>
+                <div className="settings-segmented">
+                  {(['off', 'low', 'medium', 'high'] as MirrorQuality[]).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className={`settings-segmented__btn ${mirrorQuality === q ? 'is-active' : ''}`}
+                      onClick={() => setMirrorQuality(q)}
+                    >
+                      {q.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div>
+                  <div className="settings-row__label">AI Debug Telemetry (F2)</div>
+                  <div className="settings-row__hint">
+                    Display AI behaviour, target speeds and overtaking states in Developer Mode
+                  </div>
+                </div>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={aiDebugEnabled}
+                    onChange={(e) => setAiDebugEnabled(e.target.checked)}
+                  />
+                  <span>{aiDebugEnabled ? 'Enabled' : 'Disabled'}</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="settings-page__footer">
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={16} />}
+                onClick={resetAiDefaults}
+              >
+                Reset AI Defaults
               </Button>
             </div>
           </Panel>

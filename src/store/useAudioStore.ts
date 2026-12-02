@@ -8,6 +8,7 @@ import {
 export interface AudioStoreState extends AudioSettings {
   setMasterVolume: (v: number) => void;
   setEngineVolume: (v: number) => void;
+  setOpponentEngineVolume: (v: number) => void;
   setTransmissionVolume: (v: number) => void;
   setTyresVolume: (v: number) => void;
   setWindVolume: (v: number) => void;
@@ -27,6 +28,8 @@ export const useAudioStore = create<AudioStoreState>()(
       ...DEFAULT_AUDIO_SETTINGS,
       setMasterVolume: (masterVolume) => set({ masterVolume: clamp01(masterVolume) }),
       setEngineVolume: (engineVolume) => set({ engineVolume: clamp01(engineVolume) }),
+      setOpponentEngineVolume: (opponentEngineVolume) =>
+        set({ opponentEngineVolume: clamp01(opponentEngineVolume) }),
       setTransmissionVolume: (transmissionVolume) =>
         set({ transmissionVolume: clamp01(transmissionVolume) }),
       setTyresVolume: (tyresVolume) => set({ tyresVolume: clamp01(tyresVolume) }),

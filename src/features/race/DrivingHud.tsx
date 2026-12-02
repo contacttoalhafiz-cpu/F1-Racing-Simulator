@@ -4,7 +4,7 @@ import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import { liveSyncDiagnostics, useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 const SHIFT_LEDS = [
   '#22c55e', '#22c55e', '#22c55e', '#22c55e', '#22c55e',
@@ -324,6 +324,112 @@ export function DrivingTelemetryCluster() {
         </div>
       </div>
     </div>
+  );
+}
+
+export function LeaderboardPanel() {
+  const standings = useSessionStore((s) => s.standings);
+  const hudVisible = useSettingsStore((s) => s.hudVisible);
+  const leaderboardVisible = useSettingsStore((s) => s.leaderboardVisible);
+  const hudScale = useSettingsStore((s) => s.hudScale);
+  const hudOpacity = useSettingsStore((s) => s.hudOpacity);
+  const developerMode = useSettingsStore((s) => s.developerMode);
+  const [expanded, setExpanded] = useState(false);
+
+  if (!hudVisible || !leaderboardVisible || developerMode || standings.length <= 1) {
+    return null;
+  }
+
+  const playerIdx = standings.findIndex((s) => s.isPlayer);
+  const leaderLap = standings[0]?.lapNumber ?? 1;
+
+  let visibleEntries = standings;
+  if (!expanded && standings.length > 7) {
+    const start = Math.max(0, Math.min(standings.length - 6, Math.max(0, playerIdx - 3)));
+    const slice = standings.slice(start, start + 6);
+    visibleEntries = start > 0 ? [standings[0], ...slice] : slice;
+  }
+
+  return (
+    <aside
+      className="f1-leaderboard"
+      style={{
+        opacity: hudOpacity,
+        transform: `scale(${hudScale})`,
+        transformOrigin: 'top left',
+      }}
+      aria-label="Race Standings"
+    >
+      <div className="f1-leaderboard__header">
+        <span>POSITIONS · LAP {Math.max(1, leaderLap)}</span>
+        {standings.length > 7 && (
+          <button
+            type="button"
+            className="f1-leaderboard__toggle"
+            onClick={() => setExpanded((e) => !e)}
+          >
+            {expanded ? 'COMPACT' : `ALL (${standings.length})`}
+          </button>
+        )}
+      </div>
+      <div className="f1-leaderboard__rows">
+        {visibleEntries.map((entry) => (
+          <div
+            key={entry.id}
+            className={`f1-leaderboard__row ${entry.isPlayer ? 'is-player' : ''}`}
+          >
+            <span className="f1-leaderboard__pos">{entry.position}</span>
+            <span
+              className="f1-leaderboard__bar"
+              style={{ backgroundColor: entry.teamColor }}
+            />
+            <span className="f1-leaderboard__abbr">{entry.abbr}</span>
+            <span className="f1-leaderboard__gap">
+              {entry.position === 1
+                ? 'LEADER'
+                : `+${entry.gapToLeaderSec.toFixed(1)}s`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+export function AIDebugDrawer() {
+  const developerMode = useSettingsStore((s) => s.developerMode);
+  const aiDebugEnabled = useSettingsStore((s) => s.aiDebugEnabled);
+  const aiDebugList = useSessionStore((s) => s.aiDebugList);
+
+  if (!developerMode || !aiDebugEnabled || aiDebugList.length === 0) return null;
+
+  return (
+    <aside className="test-session__physics-drawer" aria-label="AI Debug Panel">
+      <div className="test-session__debug-header">
+        <span>AI TELEMETRY ({aiDebugList.length} CARS)</span>
+      </div>
+      <div className="test-session__wheel-table">
+        {aiDebugList.slice(0, 6).map((d) => (
+          <div key={d.driverId} className="test-session__wheel-row">
+            <span>{d.abbr}</span>
+            <span>{d.behaviour.toUpperCase()}</span>
+            <span>
+              {Math.round(d.actualSpeedKmh)}/{Math.round(d.targetSpeedKmh)}kmh
+            </span>
+            <span>
+              S:{d.steerInput.toFixed(2)} B:{(d.brakeInput * 100).toFixed(0)}%
+            </span>
+            <span>
+              {d.overtakingState !== 'none'
+                ? d.overtakingState
+                : d.defensiveState !== 'none'
+                  ? d.defensiveState
+                  : `CTE:${d.racingLineDeviationM.toFixed(1)}m`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </aside>
   );
 }
 
