@@ -46,6 +46,7 @@ export class VehiclePhysicsEngine {
   private params: VehiclePhysicsParams;
   private trackData: BuiltTrackData;
   private collision: TrackCollision;
+  private customSpawn: { position: [number, number, number]; rotationY: number } | null = null;
 
   // Dynamic rigid-body state
   private posX = 0;
@@ -157,8 +158,37 @@ export class VehiclePhysicsEngine {
     };
   }
 
+  public setGridSpawn(position: [number, number, number], rotationY: number): void {
+    this.customSpawn = { position: [...position], rotationY };
+  }
+
+  public getWorldState(): {
+    posX: number;
+    posY: number;
+    posZ: number;
+    velX: number;
+    velZ: number;
+    yaw: number;
+  } {
+    return {
+      posX: this.posX,
+      posY: this.posY,
+      posZ: this.posZ,
+      velX: this.velX,
+      velZ: this.velZ,
+      yaw: this.yaw,
+    };
+  }
+
+  public applyCollisionImpulse(pushX: number, pushZ: number, dvx: number, dvz: number): void {
+    this.posX += pushX;
+    this.posZ += pushZ;
+    this.velX += dvx;
+    this.velZ += dvz;
+  }
+
   public resetToGrid(): void {
-    const { position, rotationY } = this.trackData.carSpawn;
+    const { position, rotationY } = this.customSpawn ?? this.trackData.carSpawn;
     this.posX = position[0];
     this.posY = position[1];
     this.posZ = position[2];
