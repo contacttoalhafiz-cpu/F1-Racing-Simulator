@@ -336,7 +336,7 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
       physics.setGridHold(false);
     }
     const state = physics.stepFrame(delta, inputs);
-    aiManager.step(delta, physics, state);
+    aiManager.step(delta, physics, state, raceController);
     const raceSnap = raceController
       ? raceController.step(delta, aiManager.getStandings(), aiMetaMap)
       : null;
@@ -438,6 +438,12 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
         raceSnap.phase === 'PLAYER_CAMERA_TRANSITION');
 
     if (inCinematic && raceSnap) {
+      camera.up.set(0, 1, 0);
+      if (camera instanceof THREE.PerspectiveCamera && (camera.near !== 0.25 || camera.far !== 3500)) {
+        camera.near = 0.25;
+        camera.far = 3500;
+        camera.updateProjectionMatrix();
+      }
       const sf = trackData.startFinishLine;
       if (raceSnap.phase === 'PRE_RACE_CINEMATIC') {
         const t = raceSnap.phaseElapsedSec / 4.0;
@@ -477,6 +483,8 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
         chaseStateRef.current.initialized = false;
       }
     } else {
+      gl.setScissorTest(false);
+      gl.setRenderTarget(null);
       updateDrivenCamera(
         camera,
         rig,

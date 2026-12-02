@@ -19,6 +19,7 @@ export interface AIRacingLineState {
 export class AIRacingLine {
   private readonly line: BuiltRacingLine;
   private lastIndex = 0;
+  private hasInitialized = false;
   private readonly scratchTarget = new THREE.Vector3();
 
   constructor(line: BuiltRacingLine) {
@@ -27,6 +28,7 @@ export class AIRacingLine {
 
   public reset(): void {
     this.lastIndex = 0;
+    this.hasInitialized = false;
   }
 
   public getRacingLine(): BuiltRacingLine {
@@ -45,15 +47,29 @@ export class AIRacingLine {
 
     let bestIdx = this.lastIndex;
     let bestDistSq = Infinity;
-    for (let k = -30; k <= 50; k++) {
-      const idx = (this.lastIndex + k + n) % n;
-      const s = samples[idx];
-      const dx = worldX - s.position.x;
-      const dz = worldZ - s.position.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = idx;
+    if (!this.hasInitialized) {
+      for (let i = 0; i < n; i++) {
+        const s = samples[i];
+        const dx = worldX - s.position.x;
+        const dz = worldZ - s.position.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+      this.hasInitialized = true;
+    } else {
+      for (let k = -30; k <= 50; k++) {
+        const idx = (this.lastIndex + k + n) % n;
+        const s = samples[idx];
+        const dx = worldX - s.position.x;
+        const dz = worldZ - s.position.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = idx;
+        }
       }
     }
     // Global fallback if far away

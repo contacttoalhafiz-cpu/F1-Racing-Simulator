@@ -13,6 +13,7 @@ import { useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { CircuitMinimap } from './CircuitMinimap';
 import {
+  AIDebugDrawer,
   DrivingTelemetryCluster,
   LeaderboardPanel,
   TimingPanel,
@@ -64,6 +65,10 @@ export function QuickRacePage() {
   useEffect(() => {
     audioManager.setPaused(isPaused);
   }, [isPaused]);
+
+  useEffect(() => {
+    useSessionStore.getState().setInspectionCamera(qr.startingCamera);
+  }, [qr.startingCamera]);
 
   useEffect(() => {
     audioManager.startSession();
@@ -224,6 +229,7 @@ export function QuickRacePage() {
           </header>
 
           <LeaderboardPanel />
+          <AIDebugDrawer />
 
           <footer className="test-session__hud-bottom">
             <CircuitMinimap trackData={trackData} />

@@ -25,14 +25,26 @@ export class AIRecovery {
     speedMs: number,
     crossTrackErrorM: number,
     headingErrorRad: number,
+    allowRecovery = true,
   ): RecoveryDecision {
-    if (speedMs < 1.4) {
+    if (!allowRecovery) {
+      this.stuckTimerSec = 0;
+      this.reverseTimerSec = 0;
+      return {
+        active: false,
+        overrideSteer: null,
+        overrideReverse: 0,
+        desiredLateralOffsetM: null,
+      };
+    }
+
+    if (speedMs < 1.0) {
       this.stuckTimerSec += dt;
     } else {
       this.stuckTimerSec = 0;
     }
 
-    if (this.stuckTimerSec > 1.8 && this.reverseTimerSec <= 0) {
+    if (this.stuckTimerSec > 2.4 && this.reverseTimerSec <= 0) {
       this.reverseTimerSec = 0.85;
       this.stuckTimerSec = 0;
     }

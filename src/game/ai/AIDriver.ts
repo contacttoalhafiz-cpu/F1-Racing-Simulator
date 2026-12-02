@@ -12,7 +12,7 @@ import { AIRacingLine } from './AIRacingLine';
 import { AISpeedPlanner } from './AISpeedPlanner';
 import { AISteeringController } from './AISteeringController';
 import { AIThrottleController } from './AIThrottleController';
-import type { AIBehaviourState, AIDebugTelemetry } from './AITelemetry';
+import type { AIBehaviourState, AIDebugTelemetry, AIRaceStartState } from './AITelemetry';
 
 /**
  * Deterministic PRNG (Mulberry32) so AI personalities and mistakes are reproducible.
@@ -32,6 +32,10 @@ export interface AIDecisionContext {
   speedMultiplier?: number;
   trafficSpeedCapMs: number | null;
   behaviour: AIBehaviourState;
+  raceStartState?: AIRaceStartState;
+  gridHold?: boolean;
+  launchHoldInputs?: boolean;
+  trackProgressM?: number;
   nearbyVehicleId: string | null;
   nearbyDistanceM: number | null;
   overtakingState: AIDebugTelemetry['overtakingState'];
@@ -95,6 +99,13 @@ export class AIDriver {
       driverId: profile.id,
       abbr: profile.abbr,
       behaviour: 'racing',
+      raceStartState: 'GRID_HOLD',
+      gridHold: false,
+      gear: 1,
+      signedLongVelMs: 0,
+      reverseInput: 0,
+      headingErrorRad: 0,
+      trackProgressM: 0,
       targetSpeedKmh: 0,
       actualSpeedKmh: 0,
       steerInput: 0,
@@ -195,66 +206,88 @@ export class AIDriver {
     let targetSpeedMs = lineState.nearestSample.targetSpeedMs * this.difficulty.speedFactor;
     let requiredBrake = 0;
 
-    const plan = this.speedPlanner.plan(
-      speedMs,
-      this.racingLine.getRacingLine(),
-      lineState,
-      this.difficulty,
-      this.profile,
-      ctx.trafficSpeedCapMs,
-      this.activeMistakeBias,
-    );
-    targetSpeedMs = plan.targetSpeedMs * (ctx.speedMultiplier ?? 1.0);
-    requiredBrake = Math.max(plan.requiredBrake01, ctx.emergencyBrake);
-    if (this.decisionTimerSec >= 0.05) {
-      this.decisionTimerSec = 0;
+    if (ctx.launchHoldInputs) {
+      targetSpeedMs = 0;
+      this.lastInputs = {
+        throttle: 0.35,
+        brake: 0,
+        reverse: 0,
+        steer: 0,
+      };
+    } else {
+      const plan = this.speedPlanner.plan(
+        speedMs,
+        this.racingLine.getRacingLine(),
+        lineState,
+        this.difficulty,
+        this.profile,
+        ctx.trafficSpeedCapMs,
+        this.activeMistakeBias,
+      );
+      targetSpeedMs = plan.targetSpeedMs * (ctx.speedMultiplier ?? 1.0);
+      requiredBrake = Math.max(plan.requiredBrake01, ctx.emergencyBrake);
+      if (this.decisionTimerSec >= 0.05) {
+        this.decisionTimerSec = 0;
+      }
+
+      const steer =
+        ctx.overrideSteer !== null
+          ? ctx.overrideSteer
+          : this.steeringCtrl.compute(
+              dt,
+              world.posX,
+              world.posZ,
+              world.yaw,
+              speedMs,
+              lineState,
+              this.difficulty.lineAccuracy,
+              requiredBrake,
+            );
+
+      const safeReverse = ctx.recoveryActive ? ctx.overrideReverse : 0;
+      const brake = safeReverse > 0.1 ? 0 : this.brakingCtrl.compute(dt, requiredBrake);
+      const throttle =
+        safeReverse > 0.1
+          ? 0
+          : this.throttleCtrl.compute(
+              dt,
+              speedMs,
+              targetSpeedMs,
+              brake,
+              Math.abs(steer),
+              Math.min(1.0, 0.88 + this.difficulty.speedFactor * 0.12),
+            );
+
+      this.lastInputs = {
+        throttle,
+        brake,
+        reverse: safeReverse,
+        steer,
+      };
     }
 
-    const steer =
-      ctx.overrideSteer !== null
-        ? ctx.overrideSteer
-        : this.steeringCtrl.compute(
-            dt,
-            world.posX,
-            world.posZ,
-            world.yaw,
-            speedMs,
-            lineState,
-            this.difficulty.lineAccuracy,
-            requiredBrake,
-          );
-
-    const brake = ctx.overrideReverse > 0.1 ? 0 : this.brakingCtrl.compute(dt, requiredBrake);
-    const throttle =
-      ctx.overrideReverse > 0.1
-        ? 0
-        : this.throttleCtrl.compute(
-            dt,
-            speedMs,
-            targetSpeedMs,
-            brake,
-            Math.abs(steer),
-            Math.min(1.0, 0.88 + this.difficulty.speedFactor * 0.12),
-          );
-
-    this.lastInputs = {
-      throttle,
-      brake,
-      reverse: ctx.overrideReverse,
-      steer,
-    };
-
     this.lastTelemetry = this.physics.stepFrame(dt, this.lastInputs);
+    const postWorld = this.physics.getWorldState();
+    const fwdX = -Math.sin(postWorld.yaw);
+    const fwdZ = -Math.cos(postWorld.yaw);
+    const signedLongVelMs = postWorld.velX * fwdX + postWorld.velZ * fwdZ;
 
     this.lastDebug = {
       driverId: this.profile.id,
       abbr: this.profile.abbr,
       behaviour: ctx.behaviour,
+      raceStartState: ctx.raceStartState ?? 'NORMAL_RACING',
+      gridHold: Boolean(ctx.gridHold),
+      gear: this.lastTelemetry.gear,
+      signedLongVelMs,
+      reverseInput: this.lastInputs.reverse,
+      headingErrorRad: lineState.headingErrorRad,
+      trackProgressM: ctx.trackProgressM ?? 0,
       targetSpeedKmh: targetSpeedMs * 3.6,
       actualSpeedKmh: this.lastTelemetry.speedKmh,
-      steerInput: steer,
-      throttleInput: throttle,
-      brakeInput: brake,
+      steerInput: this.lastInputs.steer,
+      throttleInput: this.lastInputs.throttle,
+      brakeInput: this.lastInputs.brake,
       racingLineDeviationM: lineState.crossTrackErrorM,
       targetLateralOffsetM: ctx.targetLateralOffsetM,
       nearbyVehicleId: ctx.nearbyVehicleId,

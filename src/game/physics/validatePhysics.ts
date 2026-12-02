@@ -2003,6 +2003,268 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
     });
   }
 
+  // 89. Quick Race 6/11/20-car grid alignment, forward gear & zero premature movement under gridHold
+  {
+    const gridSizes = [5, 10, 19]; // 6, 11, 20 total cars
+    let allValid = true;
+    let maxDriftM = 0;
+
+    for (const oppCount of gridSizes) {
+      const player = new VehiclePhysicsEngine(trackData);
+      const mgr = new AIManager(trackData, {
+        enabled: true,
+        opponentCount: oppCount,
+        difficulty: 60,
+        playerGridSlot: oppCount + 1,
+        mistakesEnabled: false,
+      });
+      const pSpawn = mgr.getPlayerSpawn();
+      player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+      player.resetToGrid();
+
+      const ctrl = new RaceSessionController(3, true, 2026);
+      ctrl.registerAiReactions(
+        mgr.getOpponents().map((o) => ({
+          id: o.driver.profile.id,
+          reactionSpeed: o.driver.profile.reactionSpeed,
+        })),
+        60,
+      );
+      const meta = new Map<string, { teamName: string }>();
+      const startPos = mgr.getOpponents().map((o) => {
+        const w = o.driver.physics.getWorldState();
+        return { x: w.posX, z: w.posZ };
+      });
+
+      // Step 10 seconds of pre-start cinematic + lights sequence while gridHold is active
+      for (let i = 0; i < 10 * 60; i++) {
+        player.setGridHold(ctrl.isPlayerGridHoldActive());
+        for (const opp of mgr.getOpponents()) {
+          opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+        }
+        const pTel = player.stepFrame(1 / 60, { throttle: 0.5, brake: 0, reverse: 0, steer: 0 });
+        mgr.step(1 / 60, player, pTel, ctrl);
+        ctrl.step(1 / 60, mgr.getStandings(), meta);
+      }
+
+      mgr.getOpponents().forEach((o, idx) => {
+        const w = o.driver.physics.getWorldState();
+        const drift = Math.hypot(w.posX - startPos[idx].x, w.posZ - startPos[idx].z);
+        if (drift > maxDriftM) maxDriftM = drift;
+        if (drift > 0.05 || o.telemetry.gear < 1 || o.debug.reverseInput > 0) {
+          allValid = false;
+        }
+      });
+    }
+
+    checks.push({
+      name: '89. Quick Race 6/11/20-car grid alignment & zero premature movement under gridHold',
+      passed: allValid && maxDriftM <= 0.05,
+      detail: `allValid=${allValid}, maxDriftM=${maxDriftM.toFixed(4)}`,
+    });
+  }
+
+  // 90. Integrated Quick Race first 20s after lights out (6, 11, 20 cars): forward launch & zero false reverse
+  {
+    const gridSizes = [5, 10, 19];
+    let allLaunchedForward = true;
+    let anyFalseReverse = false;
+    let minSpeedAfterLaunchKmh = Infinity;
+
+    for (const oppCount of gridSizes) {
+      const player = new VehiclePhysicsEngine(trackData);
+      const mgr = new AIManager(trackData, {
+        enabled: true,
+        opponentCount: oppCount,
+        difficulty: 60,
+        playerGridSlot: oppCount + 1,
+        mistakesEnabled: false,
+      });
+      const pSpawn = mgr.getPlayerSpawn();
+      player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+      player.resetToGrid();
+
+      const ctrl = new RaceSessionController(3, false, 2026); // start from transition -> lights -> launch
+      ctrl.registerAiReactions(
+        mgr.getOpponents().map((o) => ({
+          id: o.driver.profile.id,
+          reactionSpeed: o.driver.profile.reactionSpeed,
+        })),
+        60,
+      );
+      const meta = new Map<string, { teamName: string }>();
+
+      let postLightsSec = 0;
+      let lightsWereOut = false;
+      for (let i = 0; i < 24 * 30; i++) {
+        const dt = 1 / 30;
+        player.setGridHold(ctrl.isPlayerGridHoldActive());
+        for (const opp of mgr.getOpponents()) {
+          opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+        }
+        const pTel = player.stepFrame(dt, { throttle: 0.9, brake: 0, reverse: 0, steer: 0 });
+        mgr.step(dt, player, pTel, ctrl);
+        const snap = ctrl.step(dt, mgr.getStandings(), meta);
+        if (snap.lightsOut) {
+          lightsWereOut = true;
+          postLightsSec += dt;
+          if (postLightsSec > 0.7 && postLightsSec < 8.0) {
+            for (const o of mgr.getOpponents()) {
+              if (o.telemetry.gear < 1 || o.debug.reverseInput > 0.01 || o.debug.recoveryActive) {
+                anyFalseReverse = true;
+              }
+            }
+          }
+        }
+      }
+
+      if (!lightsWereOut) allLaunchedForward = false;
+      for (const o of mgr.getOpponents()) {
+        if (o.telemetry.speedKmh < minSpeedAfterLaunchKmh) {
+          minSpeedAfterLaunchKmh = o.telemetry.speedKmh;
+        }
+        if (o.telemetry.speedKmh < 40 || o.telemetry.gear < 1) {
+          allLaunchedForward = false;
+        }
+      }
+    }
+
+    checks.push({
+      name: '90. Integrated Quick Race launch (6/11/20 cars): forward gears & zero false reverse',
+      passed: allLaunchedForward && !anyFalseReverse,
+      detail: `allForward=${allLaunchedForward}, falseReverse=${anyFalseReverse}, minSpeed=${minSpeedAfterLaunchKmh.toFixed(1)}km/h`,
+    });
+  }
+
+  // 91. First-corner 20-car pack & player P1/P10/P20 with off/full assist launch
+  {
+    const scenarios: Array<{ slot: number; assist: 'off' | 'full' }> = [
+      { slot: 1, assist: 'full' },
+      { slot: 10, assist: 'full' },
+      { slot: 20, assist: 'off' },
+    ];
+    let allClean = true;
+
+    for (const sc of scenarios) {
+      const player = new VehiclePhysicsEngine(trackData);
+      const preset = ASSIST_PRESET_MAP[sc.assist];
+      player.setDrivingAssistSettings({
+        preset: sc.assist,
+        steering: preset.steering,
+        braking: preset.braking,
+        throttle: preset.throttle,
+        correctionStrength: 1.0,
+        manualOverride: true,
+      });
+      const mgr = new AIManager(trackData, {
+        enabled: true,
+        opponentCount: 19,
+        difficulty: 65,
+        playerGridSlot: sc.slot,
+        mistakesEnabled: false,
+      });
+      const pSpawn = mgr.getPlayerSpawn();
+      player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+      player.resetToGrid();
+
+      const ctrl = new RaceSessionController(3, false, 2026);
+      ctrl.registerAiReactions(
+        mgr.getOpponents().map((o) => ({
+          id: o.driver.profile.id,
+          reactionSpeed: o.driver.profile.reactionSpeed,
+        })),
+        65,
+      );
+      const meta = new Map<string, { teamName: string }>();
+
+      for (let i = 0; i < 16 * 30; i++) {
+        const dt = 1 / 30;
+        player.setGridHold(ctrl.isPlayerGridHoldActive());
+        for (const opp of mgr.getOpponents()) {
+          opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+        }
+        const pTel = player.stepFrame(dt, { throttle: 0.95, brake: 0, reverse: 0, steer: 0 });
+        mgr.step(dt, player, pTel, ctrl);
+        ctrl.step(dt, mgr.getStandings(), meta);
+      }
+
+      if (player.getSpeedMs() < 8) allClean = false;
+      for (const o of mgr.getOpponents()) {
+        if (o.telemetry.gear < 1 || o.debug.signedLongVelMs < 2) {
+          allClean = false;
+        }
+      }
+    }
+
+    checks.push({
+      name: '91. 20-car pack Turn 1 & player P1/P10/P20 (off/full assist) launch stability',
+      passed: allClean,
+      detail: `allClean=${allClean}`,
+    });
+  }
+
+  // 92. Complete 3-lap Quick Race simulation (6 cars) reaching checkered flag & RESULTS
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const preset = ASSIST_PRESET_MAP.full;
+    player.setDrivingAssistSettings({
+      preset: 'full',
+      steering: preset.steering,
+      braking: preset.braking,
+      throttle: preset.throttle,
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 5,
+      difficulty: 65,
+      playerGridSlot: 3,
+      mistakesEnabled: false,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+
+    const ctrl = new RaceSessionController(3, false, 2026);
+    ctrl.registerAiReactions(
+      mgr.getOpponents().map((o) => ({
+        id: o.driver.profile.id,
+        reactionSpeed: o.driver.profile.reactionSpeed,
+      })),
+      65,
+    );
+    const meta = new Map<string, { teamName: string }>();
+    for (const o of mgr.getOpponents()) {
+      meta.set(o.driver.profile.id, { teamName: o.driver.profile.teamName });
+    }
+    meta.set('player', { teamName: 'AV-01 Works' });
+
+    // Up to 280s at 30 Hz (3 laps + 2.6s checkered-flag cooldown)
+    for (let i = 0; i < 280 * 30; i++) {
+      const dt = 1 / 30;
+      player.setGridHold(ctrl.isPlayerGridHoldActive());
+      for (const opp of mgr.getOpponents()) {
+        opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+      }
+      const pTel = player.stepFrame(dt, { throttle: 1.0, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(dt, player, pTel, ctrl);
+      const snap = ctrl.step(dt, mgr.getStandings(), meta);
+      if (snap.phase === 'RESULTS') break;
+    }
+
+    const finalSnap = ctrl.getSnapshot();
+    checks.push({
+      name: '92. Complete 3-lap Quick Race simulation (6 cars) -> checkered flag & RESULTS',
+      passed:
+        finalSnap.checkeredFlag &&
+        finalSnap.phase === 'RESULTS' &&
+        finalSnap.results.length === 6 &&
+        finalSnap.results[0].completedLaps >= 3,
+      detail: `phase=${finalSnap.phase}, results=${finalSnap.results.length}, winner=${finalSnap.results[0]?.abbr}, laps=${finalSnap.results[0]?.completedLaps}`,
+    });
+  }
+
   return {
     passed: checks.every((c) => c.passed),
     checks,

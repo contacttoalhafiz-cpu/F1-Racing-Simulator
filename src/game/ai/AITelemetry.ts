@@ -6,10 +6,26 @@ export type AIBehaviourState =
   | 'avoiding'
   | 'recovering';
 
+export type AIRaceStartState =
+  | 'GRID_HOLD'
+  | 'WAITING_FOR_REACTION'
+  | 'LAUNCH'
+  | 'GRID_LANE_FOLLOW'
+  | 'START_TRAFFIC'
+  | 'NORMAL_RACING'
+  | 'RECOVERY';
+
 export interface AIDebugTelemetry {
   driverId: string;
   abbr: string;
   behaviour: AIBehaviourState;
+  raceStartState: AIRaceStartState;
+  gridHold: boolean;
+  gear: number;
+  signedLongVelMs: number;
+  reverseInput: number;
+  headingErrorRad: number;
+  trackProgressM: number;
   targetSpeedKmh: number;
   actualSpeedKmh: number;
   steerInput: number;

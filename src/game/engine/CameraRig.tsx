@@ -145,9 +145,18 @@ export function updateDrivenCamera(
       const angleRad = _localCamQuat.angleTo(rig.driverEyeMount.quaternion);
       liveSyncDiagnostics.cockpitLocalRotErrDeg = THREE.MathUtils.radToDeg(angleRad);
     }
-    if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - cockpitFov) > 0.01) {
-      camera.fov = cockpitFov;
-      camera.updateProjectionMatrix();
+    if (camera instanceof THREE.PerspectiveCamera) {
+      let projDirty = false;
+      if (Math.abs(camera.fov - cockpitFov) > 0.01) {
+        camera.fov = cockpitFov;
+        projDirty = true;
+      }
+      if (Math.abs(camera.near - 0.08) > 0.005 || Math.abs(camera.far - 3500) > 1) {
+        camera.near = 0.08;
+        camera.far = 3500;
+        projDirty = true;
+      }
+      if (projDirty) camera.updateProjectionMatrix();
     }
     return;
   }
@@ -180,10 +189,17 @@ export function updateDrivenCamera(
     let activeFov = chaseFov;
     if (camera instanceof THREE.PerspectiveCamera) {
       activeFov = chaseFov + (chaseFixedDistance ? 0 : speedFrac * CHASE_MAX_DYNAMIC_FOV_DEG);
+      let projDirty = false;
       if (Math.abs(camera.fov - activeFov) > 0.02) {
         camera.fov = activeFov;
-        camera.updateProjectionMatrix();
+        projDirty = true;
       }
+      if (Math.abs(camera.near - 0.15) > 0.005 || Math.abs(camera.far - 3500) > 1) {
+        camera.near = 0.15;
+        camera.far = 3500;
+        projDirty = true;
+      }
+      if (projDirty) camera.updateProjectionMatrix();
     }
 
     const horizDist = Math.hypot(
@@ -206,7 +222,13 @@ export function updateDrivenCamera(
  * Manages camera mode transitions, per-mode FOV initialization,
  * and OrbitControls exclusively in Car Inspection mode.
  */
-export const CameraRig = memo(function CameraRig() {
+export interface CameraRigProps {
+  sessionMode?: 'free-practice' | 'quick-race';
+}
+
+export const CameraRig = memo(function CameraRig({
+  sessionMode = 'free-practice',
+}: CameraRigProps) {
   const { camera } = useThree();
   const cockpitFov = useSettingsStore((state) => state.cockpitFov);
   const chaseFov = useSettingsStore((state) => state.chaseFov);
@@ -221,8 +243,10 @@ export const CameraRig = memo(function CameraRig() {
   const upAxis = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   useEffect(() => {
-    setInspectionCamera(cameraPreset);
-  }, [cameraPreset, setInspectionCamera]);
+    if (sessionMode === 'free-practice') {
+      setInspectionCamera(cameraPreset);
+    }
+  }, [cameraPreset, sessionMode, setInspectionCamera]);
 
   useEffect(() => {
     if (inspectionCamera === 'car-inspection') {

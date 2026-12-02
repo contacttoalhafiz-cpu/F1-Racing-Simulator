@@ -17,7 +17,8 @@ import {
   type SharedVehicleSnapshot,
 } from './PredictiveTraffic';
 import { AIRecovery } from './AIRecovery';
-import type { AIDebugTelemetry } from './AITelemetry';
+import type { AIDebugTelemetry, AIRaceStartState } from './AITelemetry';
+import type { RaceSessionController } from '@/game/race/RaceSessionController';
 
 export interface AIOpponentRuntime {
   driver: AIDriver;
@@ -27,6 +28,7 @@ export interface AIOpponentRuntime {
   debug: AIDebugTelemetry;
   gridSlot: number;
   initialGridLateralM: number;
+  postReactionSec: number;
 }
 
 export interface AIManagerConfig {
@@ -119,6 +121,7 @@ export class AIManager {
         debug: driver.getDebugTelemetry(),
         gridSlot: slotNum,
         initialGridLateralM: gridNearest.lateralOffset,
+        postReactionSec: 0,
       });
     }
     this.standings = [];
@@ -158,6 +161,7 @@ export class AIManager {
       opp.driver.reset();
       opp.planner.reset(opp.initialGridLateralM);
       opp.recovery.reset();
+      opp.postReactionSec = 0;
       opp.telemetry = opp.driver.getTelemetry();
       opp.debug = opp.driver.getDebugTelemetry();
     }
@@ -170,6 +174,7 @@ export class AIManager {
     dt: number,
     playerPhysics: VehiclePhysicsEngine,
     playerTelemetry: VehicleTelemetryState,
+    raceController: RaceSessionController | null = null,
   ): void {
     if (!this.config.enabled || this.opponents.length === 0) {
       playerPhysics.setSlipstreamDragScale(1.0);
@@ -253,10 +258,15 @@ export class AIManager {
     const diffScaling = this.opponents[0]?.driver['difficulty'];
 
     // 3. Evaluate multi-trajectory racecraft for each AI driver from the shared snapshot
+    const lightsOut = raceController ? raceController.getSnapshot().lightsOut : true;
     for (let i = 0; i < this.opponents.length; i++) {
       const opp = this.opponents[i];
       const ego = snapshots[i + 1];
       opp.driver.physics.setSlipstreamDragScale(computeSlipstreamScale(ego));
+
+      const aiGridHold = raceController
+        ? raceController.isAiGridHoldActive(opp.driver.profile.id)
+        : false;
 
       const lineState = opp.driver.racingLine.update(
         ego.posX,
@@ -267,61 +277,151 @@ export class AIManager {
       );
 
       const traffic = evaluatePredictiveTraffic(ego, snapshots, totalLength);
-      const recovery = opp.recovery.update(
-        dt,
-        ego.speedMs,
-        lineState.crossTrackErrorM,
-        lineState.headingErrorRad,
-      );
 
       let decisionCtx: AIDecisionContext;
-      if (recovery.active) {
+      if (aiGridHold) {
+        opp.recovery.reset();
+        opp.postReactionSec = 0;
+        const holdState: AIRaceStartState = lightsOut
+          ? 'WAITING_FOR_REACTION'
+          : 'GRID_HOLD';
         decisionCtx = {
-          targetLateralOffsetM: recovery.desiredLateralOffsetM ?? 0,
-          speedMultiplier: 0.9,
-          trafficSpeedCapMs: traffic.trafficSpeedCapMs,
-          behaviour: 'recovering',
+          targetLateralOffsetM: opp.initialGridLateralM,
+          speedMultiplier: 1.0,
+          trafficSpeedCapMs: null,
+          behaviour: 'racing',
+          raceStartState: holdState,
+          gridHold: true,
+          launchHoldInputs: true,
+          trackProgressM: ego.trackDistanceM,
           nearbyVehicleId: traffic.nearestId,
           nearbyDistanceM: traffic.nearestDistM,
           overtakingState: 'none',
           defensiveState: 'none',
-          collisionRisk: traffic.collisionRisk,
-          recoveryActive: true,
-          emergencyBrake: traffic.emergencyBrake,
-          overrideSteer: recovery.overrideSteer,
-          overrideReverse: recovery.overrideReverse,
-        };
-      } else {
-        const planned = opp.planner.plan(
-          dt,
-          ego,
-          snapshots,
-          traffic,
-          totalLength,
-          lineState.upcomingCornerSign,
-          lineState.nearestSample.lateralOffset,
-          this.raceElapsedSec,
-          opp.initialGridLateralM,
-          diffScaling,
-          opp.driver.profile,
-          opp.telemetry.brake > 0.25,
-        );
-
-        decisionCtx = {
-          targetLateralOffsetM: planned.targetLateralOffsetM,
-          speedMultiplier: planned.speedMultiplier,
-          trafficSpeedCapMs: planned.trafficSpeedCapMs,
-          behaviour: planned.behaviour,
-          nearbyVehicleId: traffic.nearestId,
-          nearbyDistanceM: traffic.nearestDistM,
-          overtakingState: planned.overtakingState,
-          defensiveState: planned.defensiveState,
-          collisionRisk: planned.collisionRisk,
+          collisionRisk: 0,
           recoveryActive: false,
-          emergencyBrake: planned.emergencyBrake,
-          overrideSteer: null,
+          emergencyBrake: 0,
+          overrideSteer: 0,
           overrideReverse: 0,
         };
+      } else {
+        opp.postReactionSec += dt;
+        const inLaunchPhase = opp.postReactionSec < 2.4 && ego.speedMs < 50;
+        const allowRecovery = !inLaunchPhase;
+        const recovery = opp.recovery.update(
+          dt,
+          ego.speedMs,
+          lineState.crossTrackErrorM,
+          lineState.headingErrorRad,
+          allowRecovery,
+        );
+
+        if (recovery.active) {
+          decisionCtx = {
+            targetLateralOffsetM: recovery.desiredLateralOffsetM ?? 0,
+            speedMultiplier: 0.9,
+            trafficSpeedCapMs: traffic.trafficSpeedCapMs,
+            behaviour: 'recovering',
+            raceStartState: 'RECOVERY',
+            gridHold: false,
+            launchHoldInputs: false,
+            trackProgressM: ego.trackDistanceM,
+            nearbyVehicleId: traffic.nearestId,
+            nearbyDistanceM: traffic.nearestDistM,
+            overtakingState: 'none',
+            defensiveState: 'none',
+            collisionRisk: traffic.collisionRisk,
+            recoveryActive: true,
+            emergencyBrake: traffic.emergencyBrake,
+            overrideSteer: recovery.overrideSteer,
+            overrideReverse: recovery.overrideReverse,
+          };
+        } else if (inLaunchPhase) {
+          const laneBlend = Math.min(1, Math.max(0, (opp.postReactionSec - 0.9) / 1.5));
+          const maxShift = Math.max(0.5, ego.trackHalfWidthM - 1.3);
+          const safeGridOffset = THREE.MathUtils.clamp(
+            opp.initialGridLateralM,
+            -maxShift,
+            maxShift,
+          );
+          const planned = opp.planner.plan(
+            dt,
+            ego,
+            snapshots,
+            traffic,
+            totalLength,
+            lineState.upcomingCornerSign,
+            lineState.nearestSample.lateralOffset,
+            this.raceElapsedSec,
+            opp.initialGridLateralM,
+            diffScaling,
+            opp.driver.profile,
+            opp.telemetry.brake > 0.25,
+          );
+          const blendedOffset =
+            safeGridOffset * (1 - laneBlend) + planned.targetLateralOffsetM * laneBlend;
+          const startState: AIRaceStartState =
+            opp.postReactionSec < 0.9
+              ? 'LAUNCH'
+              : traffic.collisionRisk > 0.35
+                ? 'START_TRAFFIC'
+                : 'GRID_LANE_FOLLOW';
+
+          decisionCtx = {
+            targetLateralOffsetM: blendedOffset,
+            speedMultiplier: planned.speedMultiplier,
+            trafficSpeedCapMs: planned.trafficSpeedCapMs,
+            behaviour: traffic.collisionRisk > 0.35 ? 'following' : 'racing',
+            raceStartState: startState,
+            gridHold: false,
+            launchHoldInputs: false,
+            trackProgressM: ego.trackDistanceM,
+            nearbyVehicleId: traffic.nearestId,
+            nearbyDistanceM: traffic.nearestDistM,
+            overtakingState: planned.overtakingState,
+            defensiveState: 'none',
+            collisionRisk: planned.collisionRisk,
+            recoveryActive: false,
+            emergencyBrake: planned.emergencyBrake,
+            overrideSteer: null,
+            overrideReverse: 0,
+          };
+        } else {
+          const planned = opp.planner.plan(
+            dt,
+            ego,
+            snapshots,
+            traffic,
+            totalLength,
+            lineState.upcomingCornerSign,
+            lineState.nearestSample.lateralOffset,
+            this.raceElapsedSec,
+            opp.initialGridLateralM,
+            diffScaling,
+            opp.driver.profile,
+            opp.telemetry.brake > 0.25,
+          );
+
+          decisionCtx = {
+            targetLateralOffsetM: planned.targetLateralOffsetM,
+            speedMultiplier: planned.speedMultiplier,
+            trafficSpeedCapMs: planned.trafficSpeedCapMs,
+            behaviour: planned.behaviour,
+            raceStartState: 'NORMAL_RACING',
+            gridHold: false,
+            launchHoldInputs: false,
+            trackProgressM: ego.trackDistanceM,
+            nearbyVehicleId: traffic.nearestId,
+            nearbyDistanceM: traffic.nearestDistM,
+            overtakingState: planned.overtakingState,
+            defensiveState: planned.defensiveState,
+            collisionRisk: planned.collisionRisk,
+            recoveryActive: false,
+            emergencyBrake: planned.emergencyBrake,
+            overrideSteer: null,
+            overrideReverse: 0,
+          };
+        }
       }
 
       opp.telemetry = opp.driver.step(dt, decisionCtx);

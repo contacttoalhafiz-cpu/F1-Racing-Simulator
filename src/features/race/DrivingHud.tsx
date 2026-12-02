@@ -412,19 +412,20 @@ export function AIDebugDrawer() {
         {aiDebugList.slice(0, 6).map((d) => (
           <div key={d.driverId} className="test-session__wheel-row">
             <span>{d.abbr}</span>
-            <span>{d.behaviour.toUpperCase()}</span>
             <span>
-              {Math.round(d.actualSpeedKmh)}/{Math.round(d.targetSpeedKmh)}kmh
+              {d.raceStartState}
+              {d.gridHold ? ' [HOLD]' : ''}
             </span>
             <span>
-              S:{d.steerInput.toFixed(2)} B:{(d.brakeInput * 100).toFixed(0)}%
+              G{d.gear} {d.signedLongVelMs.toFixed(1)}m/s ({Math.round(d.actualSpeedKmh)}kmh)
             </span>
             <span>
-              {d.overtakingState !== 'none'
-                ? d.overtakingState
-                : d.defensiveState !== 'none'
-                  ? d.defensiveState
-                  : `CTE:${d.racingLineDeviationM.toFixed(1)}m`}
+              T:{(d.throttleInput * 100).toFixed(0)}% B:{(d.brakeInput * 100).toFixed(0)}% R:
+              {d.reverseInput.toFixed(1)}
+            </span>
+            <span>
+              Hdg:{(d.headingErrorRad * 57.3).toFixed(0)}° CTE:{d.racingLineDeviationM.toFixed(1)}m
+              P:{Math.round(d.trackProgressM)}m
             </span>
           </div>
         ))}

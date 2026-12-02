@@ -116,7 +116,7 @@ export const GameCanvas = memo(function GameCanvas({
         >
           <SceneLighting />
           <Track sessionMode={sessionMode} />
-          <CameraRig />
+          <CameraRig sessionMode={sessionMode} />
           {children}
         </Canvas>
       </CanvasErrorBoundary>
