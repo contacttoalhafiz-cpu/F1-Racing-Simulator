@@ -1,8 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { liveVehiclePose } from '@/store/useSessionStore';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import type { InspectionCameraMode } from '@/data/gameConfig';
+import { liveVehiclePose, useSessionStore } from '@/store/useSessionStore';
+import { useSettingsStore, type RacingLineMode } from '@/store/useSettingsStore';
+import type { RaceSessionSnapshot } from '@/game/race/RaceSessionController';
 import {
   buildRacingLine,
   classifyRacingLineColor,
@@ -47,9 +49,41 @@ export function createChevronGeometry(): THREE.BufferGeometry {
  * Instanced 3D dynamic racing line rendered flush with the track surface,
  * updating per-segment colour guidance from live vehicle speed with zero React re-renders.
  */
+export function shouldRenderRacingLine(
+  racingLineMode: RacingLineMode,
+  raceSnapshot: Pick<RaceSessionSnapshot, 'phase' | 'lightsOut'> | null,
+  inspectionCamera: InspectionCameraMode,
+  developerMode: boolean,
+): boolean {
+  if (racingLineMode === 'off') return false;
+
+  const isDrivingCam = inspectionCamera === 'cockpit' || inspectionCamera === 'chase';
+  if (!isDrivingCam && !developerMode) return false;
+
+  if (!raceSnapshot) {
+    // Free Practice / non-race session
+    return true;
+  }
+
+  const p = raceSnapshot.phase;
+  if (p === 'LIGHTS_OUT' || p === 'RACING' || p === 'FINISHED') return true;
+  if (p === 'PAUSED' && raceSnapshot.lightsOut) return true;
+  return false;
+}
+
 export const RacingLine3D = memo(function RacingLine3D({ trackData }: RacingLine3DProps) {
   const racingLineMode = useSettingsStore((s) => s.racingLineMode);
   const racingLineOpacity = useSettingsStore((s) => s.racingLineOpacity);
+  const developerMode = useSettingsStore((s) => s.developerMode);
+  const raceSnapshot = useSessionStore((s) => s.raceSnapshot);
+  const inspectionCamera = useSessionStore((s) => s.inspectionCamera);
+
+  const isVisible = shouldRenderRacingLine(
+    racingLineMode,
+    raceSnapshot,
+    inspectionCamera,
+    developerMode,
+  );
 
   const racingLine = useMemo(() => buildRacingLine(trackData), [trackData]);
   const chevronGeo = useMemo(() => createChevronGeometry(), []);
@@ -129,6 +163,7 @@ export const RacingLine3D = memo(function RacingLine3D({ trackData }: RacingLine
   return (
     <instancedMesh
       ref={meshRef}
+      visible={isVisible}
       args={[chevronGeo, undefined, racingLine.samples.length]}
       frustumCulled={false}
       renderOrder={2}

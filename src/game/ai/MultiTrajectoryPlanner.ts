@@ -14,6 +14,8 @@ export type TrajectoryKind =
   | 'defensive'
   | 'following'
   | 'switchback'
+  | 'early-apex'
+  | 'late-apex'
   | 'avoidance';
 
 export interface PlannedTrajectory {
@@ -71,9 +73,15 @@ export class MultiTrajectoryPlanner {
       this.lastCornerSign = upcomingCornerSign;
     }
 
-    const maxSafeLat = Math.max(1.5, ego.trackHalfWidthM - 1.35);
+    const maxSafeLat = Math.max(1.6, ego.trackHalfWidthM - 1.95);
     const insideSign = upcomingCornerSign !== 0 ? -upcomingCornerSign : -1;
     const outsideSign = -insideSign;
+    const hasAhead = Boolean(traffic.carAhead && traffic.carAhead.longDistM < 42);
+    const paceAdvantage =
+      Boolean(traffic.carAhead) &&
+      (traffic.carAhead!.closingSpeedMs > 0.6 ||
+        traffic.carAhead!.braking01 > 0.25 ||
+        ego.speedMs > traffic.carAhead!.speedMs + 1.2);
 
     // Build candidate trajectories in track-relative lateral coordinates
     const candidates: Array<{
@@ -86,19 +94,40 @@ export class MultiTrajectoryPlanner {
         kind: 'optimal',
         offsetM: THREE.MathUtils.clamp(optimalLineOffsetM, -maxSafeLat, maxSafeLat),
         speedMult: 1.0,
-        baseScore: 22,
+        // Optimal is preferred in clean air, but yields when a slower car blocks the lane ahead
+        baseScore: hasAhead && paceAdvantage ? 14 : 21,
       },
       {
         kind: 'inside',
-        offsetM: THREE.MathUtils.clamp(insideSign * 2.9, -maxSafeLat, maxSafeLat),
-        speedMult: 0.94,
-        baseScore: 10,
+        offsetM: THREE.MathUtils.clamp(insideSign * 2.55, -maxSafeLat, maxSafeLat),
+        speedMult: upcomingCornerSign !== 0 ? 0.915 : 0.99,
+        baseScore: 13 + profile.aggression * 5 + profile.overtakingAbility * 4,
       },
       {
         kind: 'outside',
-        offsetM: THREE.MathUtils.clamp(outsideSign * 3.0, -maxSafeLat, maxSafeLat),
-        speedMult: 0.96,
-        baseScore: 11,
+        offsetM: THREE.MathUtils.clamp(outsideSign * 2.65, -maxSafeLat, maxSafeLat),
+        speedMult: upcomingCornerSign !== 0 ? 0.94 : 0.99,
+        baseScore: 13 + profile.racecraft * 4 + profile.riskTolerance * 3,
+      },
+      {
+        kind: 'early-apex',
+        offsetM: THREE.MathUtils.clamp(
+          optimalLineOffsetM * 0.55 + insideSign * 1.65,
+          -maxSafeLat,
+          maxSafeLat,
+        ),
+        speedMult: 0.965,
+        baseScore: 11 + profile.aggression * 4,
+      },
+      {
+        kind: 'late-apex',
+        offsetM: THREE.MathUtils.clamp(
+          optimalLineOffsetM * 0.55 + outsideSign * 1.75,
+          -maxSafeLat,
+          maxSafeLat,
+        ),
+        speedMult: 0.985,
+        baseScore: 11 + profile.consistency * 4,
       },
     ];
 
@@ -109,14 +138,14 @@ export class MultiTrajectoryPlanner {
       !traffic.alongsideRight &&
       this.defensiveSwitchesThisStraight < 1 &&
       traffic.carBehind &&
-      traffic.carBehind.longDistM > -24 &&
-      traffic.carBehind.closingSpeedMs > 1.2
+      traffic.carBehind.longDistM > -26 &&
+      traffic.carBehind.closingSpeedMs > 1.0
     ) {
       candidates.push({
         kind: 'defensive',
-        offsetM: THREE.MathUtils.clamp(insideSign * 2.2, -maxSafeLat, maxSafeLat),
-        speedMult: 0.97,
-        baseScore: 12 + difficulty.defensiveAwareness * profile.defensiveAbility * 14,
+        offsetM: THREE.MathUtils.clamp(insideSign * 2.4, -maxSafeLat, maxSafeLat),
+        speedMult: 0.975,
+        baseScore: 15 + difficulty.defensiveAwareness * profile.defensiveAbility * 14,
       });
     }
 
@@ -127,27 +156,27 @@ export class MultiTrajectoryPlanner {
         kind: 'following',
         offsetM: THREE.MathUtils.clamp(aheadLat, -maxSafeLat, maxSafeLat),
         speedMult: 0.96,
-        baseScore: 8,
+        baseScore: paceAdvantage ? 7 : 12,
       });
 
       // Switchback: opposite lateral side of car ahead to maximize corner exit
       const switchSide = aheadLat >= 0 ? -1 : 1;
       candidates.push({
         kind: 'switchback',
-        offsetM: THREE.MathUtils.clamp(switchSide * 2.8, -maxSafeLat, maxSafeLat),
-        speedMult: 0.97,
-        baseScore: 11 + profile.racecraft * 9,
+        offsetM: THREE.MathUtils.clamp(switchSide * 3.1, -maxSafeLat, maxSafeLat),
+        speedMult: 0.98,
+        baseScore: 15 + profile.racecraft * 8 + (traffic.carAhead.braking01 > 0.2 ? 4 : 0),
       });
 
       // Avoidance: widest open lateral space
       const leftClear = aheadLat - -maxSafeLat;
       const rightClear = maxSafeLat - aheadLat;
-      const avoidOffset = leftClear >= rightClear ? -maxSafeLat + 0.4 : maxSafeLat - 0.4;
+      const avoidOffset = leftClear >= rightClear ? -maxSafeLat + 0.35 : maxSafeLat - 0.35;
       candidates.push({
         kind: 'avoidance',
         offsetM: avoidOffset,
-        speedMult: 0.92,
-        baseScore: 7,
+        speedMult: 0.94,
+        baseScore: 10,
       });
     }
 
@@ -181,23 +210,26 @@ export class MultiTrajectoryPlanner {
       }
 
       // Risk & occupancy penalty (scaled by driver aggression & risk tolerance)
-      const riskWeight = 135 - profile.aggression * 28 - profile.riskTolerance * 18;
+      const riskWeight = 115 - profile.aggression * 28 - profile.riskTolerance * 18;
       score -= evalRes.risk * riskWeight;
-      if (evalRes.blocked) score -= 65;
+      if (evalRes.blocked) score -= 70;
 
-      // Speed advantage bonus
-      if (evalRes.speedCapMs === null && traffic.carAhead) {
-        score += 18 * difficulty.overtakingDesire * profile.overtakingAbility;
+      // Speed advantage & free-air passing lane bonus
+      if (evalRes.speedCapMs === null && traffic.carAhead && traffic.carAhead.longDistM < 40) {
+        score +=
+          (14 + (paceAdvantage ? 8 : 0)) *
+          difficulty.overtakingDesire *
+          profile.overtakingAbility;
       } else if (evalRes.speedCapMs !== null) {
-        score -= Math.max(0, ego.speedMs - evalRes.speedCapMs) * 1.4;
+        score -= Math.max(0, ego.speedMs - evalRes.speedCapMs) * 1.65;
       }
 
       // Steering effort penalty (avoid abrupt cross-track jumps)
-      score -= Math.abs(cand.offsetM - this.smoothedOffsetM) * 2.2;
+      score -= Math.abs(cand.offsetM - this.smoothedOffsetM) * 1.4;
 
       // Hysteresis bonus to prevent left-right trajectory oscillation
       if (this.commitmentTimerSec > 0 && cand.kind === this.committedKind) {
-        score += 16;
+        score += 18;
       }
 
       if (score > best.score) {
@@ -218,8 +250,14 @@ export class MultiTrajectoryPlanner {
         this.defensiveSwitchesThisStraight += 1;
       }
       this.committedKind = best.kind;
-      if (best.kind === 'inside' || best.kind === 'outside' || best.kind === 'switchback') {
-        this.commitmentTimerSec = 1.4;
+      if (
+        best.kind === 'inside' ||
+        best.kind === 'outside' ||
+        best.kind === 'switchback' ||
+        best.kind === 'early-apex' ||
+        best.kind === 'late-apex'
+      ) {
+        this.commitmentTimerSec = 1.75;
       }
     }
 

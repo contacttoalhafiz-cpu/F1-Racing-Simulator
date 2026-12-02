@@ -128,8 +128,13 @@ export class RacingLineTracker {
 
     const lookAheadPoint = chosenSample.position.clone();
     if (Math.abs(desiredLateralOffsetM) > 0.02) {
-      const maxShift = Math.max(0.5, 4.6 - Math.abs(chosenSample.lateralOffset));
-      const safeShift = THREE.MathUtils.clamp(desiredLateralOffsetM, -maxShift, maxShift);
+      const maxTrackHalf = 4.15;
+      const clampedTotal = THREE.MathUtils.clamp(
+        chosenSample.lateralOffset + desiredLateralOffsetM,
+        -maxTrackHalf,
+        maxTrackHalf,
+      );
+      const safeShift = clampedTotal - chosenSample.lateralOffset;
       lookAheadPoint.x += -chosenSample.tangent.z * safeShift;
       lookAheadPoint.z += chosenSample.tangent.x * safeShift;
     }

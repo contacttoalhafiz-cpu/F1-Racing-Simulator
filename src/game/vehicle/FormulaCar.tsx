@@ -119,6 +119,7 @@ export const FormulaCar = memo(
         mirrorCameraRight: mirrorCameraRightRef.current,
         mirrorLeftMaterial: materials.mirrorLeft,
         mirrorRightMaterial: materials.mirrorRight,
+        brakeLightMaterial: materials.brakeLight,
       }),
       [materials],
     );

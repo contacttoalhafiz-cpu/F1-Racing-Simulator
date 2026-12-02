@@ -260,10 +260,12 @@
 /* === Upper-Left EA F1-Inspired Leaderboard === */
 .f1-leaderboard {
   position: absolute;
-  top: 78px;
+  top: 84px;
   left: 18px;
   z-index: 10;
-  width: 210px;
+  width: 224px;
+  max-height: calc(100vh - 300px);
+  overflow-y: auto;
   padding: 8px 10px;
   border-radius: 6px;
   background: rgba(11, 15, 23, 0.78);
@@ -271,6 +273,12 @@
   backdrop-filter: blur(8px);
   pointer-events: auto;
   font-family: var(--font-mono);
+}
+
+.f1-leaderboard__actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }
 
 .f1-leaderboard__header {

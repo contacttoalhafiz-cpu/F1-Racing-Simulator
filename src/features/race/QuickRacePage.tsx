@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Flag, Pause, Play, RotateCcw, Settings, SkipForward } from 'lucide-react';
 import { ROUTES } from '@/app/routes';
 import { Button } from '@/components/Button';
+import { SettingsPanel } from '@/features/settings/SettingsPage';
 import { audioManager } from '@/game/audio/AudioManager';
 import { GameCanvas } from '@/game/engine/GameCanvas';
 import { buildTrackData } from '@/game/track/TrackBuilder';
@@ -43,6 +44,8 @@ export function QuickRacePage() {
   const standings = useSessionStore((s) => s.standings);
   const isPaused = useSessionStore((s) => s.isPaused);
   const setIsPaused = useSessionStore((s) => s.setIsPaused);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const triggerSkipCinematic = useSessionStore((s) => s.triggerSkipCinematic);
   const triggerVehicleReset = useSessionStore((s) => s.triggerVehicleReset);
 
@@ -260,16 +263,57 @@ export function QuickRacePage() {
               <Button
                 variant="secondary"
                 icon={<Settings size={16} />}
-                onClick={() => navigate(ROUTES.SETTINGS)}
+                onClick={() => setSettingsOpen(true)}
               >
                 Settings
               </Button>
               <Button
                 variant="ghost"
                 icon={<ArrowLeft size={16} />}
-                onClick={() => navigate(ROUTES.MENU)}
+                onClick={() => setExitConfirmOpen(true)}
               >
                 Return to Main Menu
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Race Settings Modal (preserves active race state while paused) */}
+      {settingsOpen && (
+        <div className="settings-overlay-backdrop" role="dialog" aria-label="Race Settings">
+          <SettingsPanel
+            context="quick-race"
+            onClose={() => {
+              setSettingsOpen(false);
+              setIsPaused(true);
+            }}
+          />
+        </div>
+      )}
+
+      {/* Abandon Race Confirmation */}
+      {exitConfirmOpen && (
+        <div className="qr-modal-backdrop" role="dialog" aria-label="Exit Confirmation">
+          <div className="qr-modal">
+            <h2 className="qr-modal__title">Abandon Current Race?</h2>
+            <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '18px' }}>
+              Your current race progress and standings will be lost if you return to the main menu.
+            </p>
+            <div className="qr-modal__actions">
+              <Button variant="primary" onClick={() => setExitConfirmOpen(false)}>
+                Continue Race
+              </Button>
+              <Button
+                variant="secondary"
+                icon={<ArrowLeft size={16} />}
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  setIsPaused(false);
+                  navigate(ROUTES.MENU);
+                }}
+              >
+                Exit to Main Menu
               </Button>
             </div>
           </div>

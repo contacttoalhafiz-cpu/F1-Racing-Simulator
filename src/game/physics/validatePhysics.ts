@@ -10,7 +10,12 @@ import {
   computeDynamicMinimapTransform,
   shortestAngleDiffRad,
 } from '@/features/race/CircuitMinimap';
-import { createChevronGeometry } from '@/game/track/RacingLine3D';
+import { createChevronGeometry, shouldRenderRacingLine } from '@/game/track/RacingLine3D';
+import {
+  createVehicleMaterials,
+  disposeVehicleMaterials,
+  updateBrakeLightMaterial,
+} from '@/game/vehicle/VehicleMaterials';
 import { buildRacingLine, classifyRacingLineColor } from '@/game/track/RacingLineBuilder';
 import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
@@ -2262,6 +2267,277 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
         finalSnap.results.length === 6 &&
         finalSnap.results[0].completedLaps >= 3,
       detail: `phase=${finalSnap.phase}, results=${finalSnap.results.length}, winner=${finalSnap.results[0]?.abbr}, laps=${finalSnap.results[0]?.completedLaps}`,
+    });
+  }
+
+  // 93. AI individual trajectory diversity & overtaking statistics (11-car 45s race)
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const preset = ASSIST_PRESET_MAP.full;
+    player.setDrivingAssistSettings({
+      preset: 'full',
+      steering: preset.steering,
+      braking: preset.braking,
+      throttle: preset.throttle,
+      correctionStrength: 1.0,
+      manualOverride: true,
+    });
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 10,
+      difficulty: 75,
+      playerGridSlot: 6,
+      mistakesEnabled: true,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+
+    const ctrl = new RaceSessionController(3, false, 2026);
+    ctrl.registerAiReactions(
+      mgr.getOpponents().map((o) => ({
+        id: o.driver.profile.id,
+        reactionSpeed: o.driver.profile.reactionSpeed,
+      })),
+      75,
+    );
+    const meta = new Map<string, { teamName: string }>();
+
+    const seenBehaviours = new Set<string>();
+    const seenOvertakeStates = new Set<string>();
+    let maxLateralSpreadM = 0;
+    let positionChanges = 0;
+    let prevOrder = '';
+
+    for (let i = 0; i < 45 * 30; i++) {
+      const dt = 1 / 30;
+      player.setGridHold(ctrl.isPlayerGridHoldActive());
+      for (const opp of mgr.getOpponents()) {
+        opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+      }
+      const pTel = player.stepFrame(dt, { throttle: 0.9, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(dt, player, pTel, ctrl);
+      ctrl.step(dt, mgr.getStandings(), meta);
+
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const o of mgr.getOpponents()) {
+        seenBehaviours.add(o.debug.behaviour);
+        if (o.debug.overtakingState !== 'none') seenOvertakeStates.add(o.debug.overtakingState);
+        if (o.debug.targetLateralOffsetM < minLat) minLat = o.debug.targetLateralOffsetM;
+        if (o.debug.targetLateralOffsetM > maxLat) maxLat = o.debug.targetLateralOffsetM;
+      }
+      if (maxLat - minLat > maxLateralSpreadM) maxLateralSpreadM = maxLat - minLat;
+      const order = mgr.getStandings().map((s) => s.id).join(',');
+      if (prevOrder && order !== prevOrder) positionChanges += 1;
+      prevOrder = order;
+    }
+
+    checks.push({
+      name: '93. AI individual trajectory diversity & overtaking activity (11 cars, 45s)',
+      passed:
+        maxLateralSpreadM >= 2.0 &&
+        positionChanges >= 1 &&
+        seenBehaviours.size >= 2,
+      detail: `spread=${maxLateralSpreadM.toFixed(2)}m, posChanges=${positionChanges}, behaviours=${Array.from(seenBehaviours).join('/')}, overtakes=${Array.from(seenOvertakeStates).join('/') || 'none'}`,
+    });
+  }
+
+  // 94. Racing line visibility gating during cinematics vs active racing
+  {
+    const hiddenFlyover = !shouldRenderRacingLine(
+      'full',
+      { phase: 'PRE_RACE_CINEMATIC', lightsOut: false },
+      'chase',
+      false,
+    );
+    const hiddenGrid = !shouldRenderRacingLine(
+      'full',
+      { phase: 'GRID_PRESENTATION', lightsOut: false },
+      'chase',
+      false,
+    );
+    const hiddenLights = !shouldRenderRacingLine(
+      'full',
+      { phase: 'START_SEQUENCE', lightsOut: false },
+      'cockpit',
+      false,
+    );
+    const hiddenResults = !shouldRenderRacingLine(
+      'full',
+      { phase: 'RESULTS', lightsOut: true },
+      'chase',
+      false,
+    );
+    const visibleLightsOut = shouldRenderRacingLine(
+      'full',
+      { phase: 'LIGHTS_OUT', lightsOut: true },
+      'chase',
+      false,
+    );
+    const visibleRacing = shouldRenderRacingLine(
+      'corners',
+      { phase: 'RACING', lightsOut: true },
+      'cockpit',
+      false,
+    );
+    const visiblePractice = shouldRenderRacingLine('full', null, 'chase', false);
+
+    checks.push({
+      name: '94. Racing line hidden in cinematics/lights/results & visible in active racing',
+      passed:
+        hiddenFlyover &&
+        hiddenGrid &&
+        hiddenLights &&
+        hiddenResults &&
+        visibleLightsOut &&
+        visibleRacing &&
+        visiblePractice,
+      detail: `fly=${hiddenFlyover}, grid=${hiddenGrid}, lights=${hiddenLights}, res=${hiddenResults}, active=${visibleLightsOut && visibleRacing && visiblePractice}`,
+    });
+  }
+
+  // 95. Rear braking indicator hysteresis, pressure scaling & per-car isolation
+  {
+    const matsA = createVehicleMaterials();
+    const matsB = createVehicleMaterials();
+    const stateA = { active: false, intensity: 0.06 };
+    const stateB = { active: false, intensity: 0.06 };
+
+    for (let i = 0; i < 15; i++) {
+      updateBrakeLightMaterial(matsA.brakeLight, 0.9, 1 / 60, true, stateA);
+      updateBrakeLightMaterial(matsB.brakeLight, 0.0, 1 / 60, true, stateB);
+    }
+    const litA = matsA.brakeLight.emissiveIntensity;
+    const unlitB = matsB.brakeLight.emissiveIntensity;
+
+    for (let i = 0; i < 40; i++) {
+      updateBrakeLightMaterial(matsA.brakeLight, 0.0, 1 / 60, true, stateA);
+    }
+    const fadedA = matsA.brakeLight.emissiveIntensity;
+
+    updateBrakeLightMaterial(matsA.brakeLight, 1.0, 1 / 60, false, stateA);
+    const disabledA = matsA.brakeLight.emissiveIntensity;
+
+    disposeVehicleMaterials(matsA);
+    disposeVehicleMaterials(matsB);
+
+    checks.push({
+      name: '95. Rear braking indicators: pressure response, fade, toggle & per-car isolation',
+      passed: litA > 2.0 && unlitB < 0.15 && fadedA < 0.25 && disabledA < 0.1,
+      detail: `litA=${litA.toFixed(2)}, unlitB=${unlitB.toFixed(2)}, fadedA=${fadedA.toFixed(2)}, disabledA=${disabledA.toFixed(2)}`,
+    });
+  }
+
+  // 96. Automatic forward <-> reverse direction transitions & Spacebar priority
+  {
+    const eng = new VehiclePhysicsEngine(trackData);
+    eng.resetToGrid();
+    for (let i = 0; i < 120; i++) {
+      eng.stepFrame(1 / 60, { throttle: 0.9, brake: 0, reverse: 0, steer: 0 });
+    }
+    const fwdSpeedKmh = eng.getSpeedMs() * 3.6;
+
+    // Hold S while moving forward -> must enter BRAKING_TO_REVERSE, never instant reverse
+    const midTel = eng.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 });
+    const midBrakeState = eng.getDirectionState();
+    const midGear = midTel.gear;
+
+    // Hold S until stopped -> engages reverse gear (-1) and moves backward
+    let revGear = 1;
+    for (let i = 0; i < 240; i++) {
+      revGear = eng.stepFrame(1 / 60, { throttle: 0, brake: 0, reverse: 1, steer: 0 }).gear;
+    }
+    const revState = eng.getDirectionState();
+
+    // Hold W while reversing -> enters BRAKING_TO_FORWARD then engages 1st gear
+    eng.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 });
+    const midFwdState = eng.getDirectionState();
+    let finalGear = -1;
+    for (let i = 0; i < 180; i++) {
+      finalGear = eng.stepFrame(1 / 60, { throttle: 1, brake: 0, reverse: 0, steer: 0 }).gear;
+    }
+
+    // Spacebar braking must never engage reverse even from standstill
+    let spaceGear = 1;
+    for (let i = 0; i < 180; i++) {
+      spaceGear = eng.stepFrame(1 / 60, { throttle: 0, brake: 1, reverse: 0, steer: 0 }).gear;
+    }
+
+    checks.push({
+      name: '96. Automatic forward<->reverse braking transitions & Spacebar priority',
+      passed:
+        fwdSpeedKmh > 60 &&
+        midBrakeState === 'BRAKING_TO_REVERSE' &&
+        midGear >= 1 &&
+        revGear === -1 &&
+        revState === 'REVERSE' &&
+        midFwdState === 'BRAKING_TO_FORWARD' &&
+        finalGear >= 1 &&
+        spaceGear >= 1,
+      detail: `fwd=${fwdSpeedKmh.toFixed(0)}km/h, mid=${midBrakeState}(G${midGear}), rev=G${revGear}, midFwd=${midFwdState}, final=G${finalGear}, space=G${spaceGear}`,
+    });
+  }
+
+  // 97. Session state preservation across 10x pause/settings cycles after 30s driving
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 5,
+      difficulty: 60,
+      playerGridSlot: 3,
+      mistakesEnabled: false,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+
+    const ctrl = new RaceSessionController(3, false, 2026);
+    ctrl.registerAiReactions(
+      mgr.getOpponents().map((o) => ({
+        id: o.driver.profile.id,
+        reactionSpeed: o.driver.profile.reactionSpeed,
+      })),
+      60,
+    );
+    const meta = new Map<string, { teamName: string }>();
+
+    for (let i = 0; i < 30 * 30; i++) {
+      const dt = 1 / 30;
+      player.setGridHold(ctrl.isPlayerGridHoldActive());
+      for (const opp of mgr.getOpponents()) {
+        opp.driver.physics.setGridHold(ctrl.isAiGridHoldActive(opp.driver.profile.id));
+      }
+      const pTel = player.stepFrame(dt, { throttle: 0.9, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(dt, player, pTel, ctrl);
+      ctrl.step(dt, mgr.getStandings(), meta);
+    }
+
+    const snapBefore = ctrl.getSnapshot();
+    const pWorldBefore = player.getWorldState();
+    const standingsBefore = mgr.getStandings().map((s) => s.id).join(',');
+
+    // Simulate 10x opening Settings while paused, then returning without stepping physics
+    for (let cycle = 0; cycle < 10; cycle++) {
+      ctrl.setPaused(true);
+      ctrl.step(0.5, mgr.getStandings(), meta); // paused time must be excluded
+      ctrl.setPaused(false);
+    }
+
+    const snapAfter = ctrl.getSnapshot();
+    const pWorldAfter = player.getWorldState();
+    const standingsAfter = mgr.getStandings().map((s) => s.id).join(',');
+
+    checks.push({
+      name: '97. Session state preserved across 10x pause/settings cycles after 30s driving',
+      passed:
+        Math.abs(snapAfter.raceElapsedSec - snapBefore.raceElapsedSec) < 1e-6 &&
+        Math.abs(pWorldAfter.posX - pWorldBefore.posX) < 1e-6 &&
+        Math.abs(pWorldAfter.posZ - pWorldBefore.posZ) < 1e-6 &&
+        standingsAfter === standingsBefore &&
+        snapAfter.phase === snapBefore.phase,
+      detail: `tBefore=${snapBefore.raceElapsedSec.toFixed(2)}s, tAfter=${snapAfter.raceElapsedSec.toFixed(2)}s, phase=${snapAfter.phase}`,
     });
   }
 

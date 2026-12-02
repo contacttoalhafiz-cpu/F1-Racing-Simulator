@@ -25,6 +25,13 @@ import {
   getMaxSteerAngleRad,
 } from './VehiclePhysicsConfig';
 
+export type DirectionTransitionState =
+  | 'FORWARD'
+  | 'BRAKING_TO_REVERSE'
+  | 'REVERSE'
+  | 'BRAKING_TO_FORWARD'
+  | 'STATIONARY';
+
 const FIXED_DT = 1 / 120;
 const MAX_SUBSTEPS = 8;
 const GRAVITY = 9.81;
@@ -106,6 +113,7 @@ export class VehiclePhysicsEngine {
   private lastAutoBrake = 0;
   private slipstreamDragScale = 1.0;
   private gridHold = false;
+  private directionState: DirectionTransitionState = 'STATIONARY';
 
   private prevQuat = new THREE.Quaternion();
   private currQuat = new THREE.Quaternion();
@@ -252,6 +260,10 @@ export class VehiclePhysicsEngine {
     }
   }
 
+  public getDirectionState(): DirectionTransitionState {
+    return this.directionState;
+  }
+
   public setAssistTrafficContext(
     ego: Parameters<DrivingAssistController['setTrafficContext']>[0],
     others: Parameters<DrivingAssistController['setTrafficContext']>[1],
@@ -314,14 +326,21 @@ export class VehiclePhysicsEngine {
     const clampedDt = Math.min(0.05, Math.max(0, frameDt));
     const brake = THREE.MathUtils.clamp(Number.isFinite(inputs.brake) ? inputs.brake : 0, 0, 1);
     const hasBrake = brake > 0.05;
+    const rawThrottle = THREE.MathUtils.clamp(
+      Number.isFinite(inputs.throttle) ? inputs.throttle : 0,
+      0,
+      1,
+    );
+    const rawReverse = THREE.MathUtils.clamp(
+      Number.isFinite(inputs.reverse) ? inputs.reverse : 0,
+      0,
+      1,
+    );
+    const conflictingDrive = rawThrottle > 0.05 && rawReverse > 0.05;
     const cleanInputs: DriverInputs = {
-      throttle: hasBrake
-        ? 0
-        : THREE.MathUtils.clamp(Number.isFinite(inputs.throttle) ? inputs.throttle : 0, 0, 1),
+      throttle: hasBrake || conflictingDrive ? 0 : rawThrottle,
       brake,
-      reverse: hasBrake
-        ? 0
-        : THREE.MathUtils.clamp(Number.isFinite(inputs.reverse) ? inputs.reverse : 0, 0, 1),
+      reverse: hasBrake || conflictingDrive ? 0 : rawReverse,
       steer: THREE.MathUtils.clamp(Number.isFinite(inputs.steer) ? inputs.steer : 0, -1, 1),
     };
     this.lastInputs = cleanInputs;
@@ -355,22 +374,6 @@ export class VehiclePhysicsEngine {
       this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
     }
 
-    const playerBrakeInput = inputs.brake;
-    const assisted = this.assistController.process(
-      dt,
-      this.posX,
-      this.posZ,
-      this.yaw,
-      this.getSpeedMs(),
-      this.gear,
-      inputs,
-    );
-    inputs = assisted.inputs;
-    this.lastEffectiveInputs = assisted.inputs;
-    this.lastAssistTelemetry = assisted.telemetry;
-    this.lastManualBrake = playerBrakeInput;
-    this.lastAutoBrake = assisted.telemetry.autoBrake;
-
     const p = this.params;
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
@@ -385,6 +388,96 @@ export class VehiclePhysicsEngine {
     const vRight = this.velX * rightX + this.velZ * rightZ;
     const speedMs = Math.hypot(vFwd, vRight);
     const speedKmh = speedMs * 3.6;
+
+    // Direction transition state machine (priority: gridHold > Spacebar brake > transition > drive > assist)
+    const STOP_THRESHOLD_MS = 0.35; // ~1.26 km/h safe direction-change threshold
+    const MOVING_THRESHOLD_MS = 0.45;
+    let directionTransitionActive = false;
+
+    if (this.gridHold) {
+      this.directionState = 'STATIONARY';
+    } else if (inputs.brake > 0.05) {
+      // Explicit Spacebar service braking takes priority and never triggers reverse
+      this.directionState =
+        vFwd > MOVING_THRESHOLD_MS
+          ? 'FORWARD'
+          : vFwd < -MOVING_THRESHOLD_MS
+            ? 'REVERSE'
+            : 'STATIONARY';
+    } else if (inputs.reverse > 0.05 && inputs.throttle <= 0.05) {
+      if (vFwd > MOVING_THRESHOLD_MS || (this.gear > 0 && speedKmh > DIRECTION_SHIFT_THRESHOLD_KMH)) {
+        this.directionState = 'BRAKING_TO_REVERSE';
+        directionTransitionActive = true;
+        inputs = {
+          throttle: 0,
+          brake: THREE.MathUtils.clamp(0.45 + 0.55 * inputs.reverse, 0, 1),
+          reverse: 0,
+          steer: inputs.steer,
+        };
+      } else {
+        this.directionState = 'REVERSE';
+      }
+    } else if (inputs.throttle > 0.05 && inputs.reverse <= 0.05) {
+      if (
+        vFwd < -MOVING_THRESHOLD_MS ||
+        (this.gear === -1 && speedKmh > DIRECTION_SHIFT_THRESHOLD_KMH)
+      ) {
+        this.directionState = 'BRAKING_TO_FORWARD';
+        directionTransitionActive = true;
+        inputs = {
+          throttle: 0,
+          brake: THREE.MathUtils.clamp(0.5 + 0.5 * inputs.throttle, 0, 1),
+          reverse: 0,
+          steer: inputs.steer,
+        };
+      } else {
+        this.directionState = 'FORWARD';
+      }
+    } else {
+      this.directionState =
+        Math.abs(vFwd) <= STOP_THRESHOLD_MS
+          ? 'STATIONARY'
+          : vFwd > 0
+            ? 'FORWARD'
+            : 'REVERSE';
+    }
+
+    const playerBrakeInput = inputs.brake;
+    const suppressAssist =
+      directionTransitionActive || this.directionState === 'REVERSE' || this.gear < 0;
+    const assisted = suppressAssist
+      ? {
+          inputs,
+          telemetry: {
+            preset: 'off' as const,
+            steeringActive: false,
+            brakingActive: false,
+            throttleActive: false,
+            crossTrackErrorM: 0,
+            headingErrorRad: 0,
+            targetSpeedKmh: 0,
+            lookAheadDistanceM: 10,
+            playerSteer: inputs.steer,
+            assistSteer: 0,
+            finalSteer: inputs.steer,
+            autoBrake: 0,
+            throttleLimit: 1,
+          },
+        }
+      : this.assistController.process(
+          dt,
+          this.posX,
+          this.posZ,
+          this.yaw,
+          speedMs,
+          this.gear,
+          inputs,
+        );
+    inputs = assisted.inputs;
+    this.lastEffectiveInputs = assisted.inputs;
+    this.lastAssistTelemetry = assisted.telemetry;
+    this.lastManualBrake = playerBrakeInput;
+    this.lastAutoBrake = assisted.telemetry.autoBrake;
 
     // Clean stationary hold when no controls are applied
     if (
@@ -451,9 +544,12 @@ export class VehiclePhysicsEngine {
         this.shiftCooldown = 0.18;
       }
     } else {
-      // Manual mode: allow S/Down to engage reverse only at standstill
-      if (inputs.reverse > 0.1 && isNearStandstill && this.gear === 0 && this.shiftCooldown === 0) {
+      // Manual mode: allow S/Down or W/Up direction transitions at standstill (from 1/N or R)
+      if (inputs.reverse > 0.1 && isNearStandstill && this.gear >= 0 && this.gear <= 1 && this.shiftCooldown === 0) {
         this.gear = -1;
+        this.shiftCooldown = 0.25;
+      } else if (inputs.throttle > 0.1 && isNearStandstill && this.gear === -1 && this.shiftCooldown === 0) {
+        this.gear = 1;
         this.shiftCooldown = 0.25;
       }
     }

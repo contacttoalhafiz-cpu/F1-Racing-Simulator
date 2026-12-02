@@ -10,6 +10,10 @@ import { InputManager } from '@/game/physics/InputManager';
 import { VehiclePhysicsEngine } from '@/game/physics/VehiclePhysicsEngine';
 import { AIManager } from '@/game/ai/AIManager';
 import { FormulaCar } from '@/game/vehicle/FormulaCar';
+import {
+  type BrakeLightState,
+  updateBrakeLightMaterial,
+} from '@/game/vehicle/VehicleMaterials';
 import type { VehicleRigRefs } from '@/game/vehicle/types';
 import {
   liveSyncDiagnostics,
@@ -115,6 +119,8 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
   const cineTargetPosRef = useRef(new THREE.Vector3());
   const cineLookRef = useRef(new THREE.Vector3());
   const aiCarRefs = useRef<Array<VehicleRigRefs | null>>([]);
+  const playerBrakeStateRef = useRef<BrakeLightState>({ active: false, intensity: 0.06 });
+  const aiBrakeStatesRef = useRef<BrakeLightState[]>([]);
   const inputManager = useMemo(() => new InputManager(), []);
   const hudTimerRef = useRef(0);
   const renderFrameRef = useRef(0);
@@ -396,6 +402,13 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
           | undefined;
         updateDisplay?.(state.speedKmh, state.gear, state.rpm);
       }
+      updateBrakeLightMaterial(
+        rig.brakeLightMaterial,
+        state.brake,
+        delta,
+        settingsState.rearBrakingIndicatorsEnabled,
+        playerBrakeStateRef.current,
+      );
     }
 
     // 4b. Apply visual transforms to AI opponent cars
@@ -428,6 +441,16 @@ export const Track = memo(function Track({ sessionMode = 'free-practice' }: Trac
           spinGroup.position.y = aiState.wheels[id].compressionMeters - 0.02;
         }
       });
+      if (!aiBrakeStatesRef.current[i]) {
+        aiBrakeStatesRef.current[i] = { active: false, intensity: 0.06 };
+      }
+      updateBrakeLightMaterial(
+        aiRig.brakeLightMaterial,
+        aiState.brake,
+        delta,
+        settingsState.rearBrakingIndicatorsEnabled,
+        aiBrakeStatesRef.current[i],
+      );
     }
 
     // 6. Synchronously update camera (or Quick Race pre-start cinematic camera)

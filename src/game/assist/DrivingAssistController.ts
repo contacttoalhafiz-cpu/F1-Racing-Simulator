@@ -105,8 +105,14 @@ export class DrivingAssistController {
         playerInputs.brake > 0.2,
       );
 
+      const isHighOrFull = this.settings.preset === 'high' || this.settings.preset === 'full';
       if (this.settings.steering !== 'off') {
-        desiredOffsetM = planned.targetLateralOffsetM;
+        if (isHighOrFull) {
+          desiredOffsetM = planned.targetLateralOffsetM;
+        } else if (Math.abs(playerInputs.steer) < 0.15 && planned.collisionRisk > 0.45) {
+          // Low/Medium: gentle collision avoidance only, never fight deliberate player overtaking
+          desiredOffsetM = planned.targetLateralOffsetM * 0.35;
+        }
       }
       if (this.settings.throttle === 'medium' || this.settings.throttle === 'high' || this.settings.throttle === 'full') {
         trafficCapMs = planned.trafficSpeedCapMs;

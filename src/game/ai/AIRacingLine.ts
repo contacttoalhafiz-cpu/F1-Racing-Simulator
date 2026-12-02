@@ -112,9 +112,14 @@ export class AIRacingLine {
     const stepAhead = Math.max(1, Math.round(lookAheadDistanceM / avgStep));
     const targetSample = samples[(bestIdx + stepAhead) % n];
 
-    // Clamp dynamic lateral offset safely inside track edges
-    const maxShift = Math.max(0.5, 4.6 - Math.abs(targetSample.lateralOffset));
-    const safeOffset = THREE.MathUtils.clamp(desiredLateralOffsetM, -maxShift, maxShift);
+    // Clamp total track-relative lateral offset safely inside track edges (preserves alternative cornering lanes)
+    const maxTrackHalf = 4.15;
+    const totalOffset = THREE.MathUtils.clamp(
+      targetSample.lateralOffset + desiredLateralOffsetM,
+      -maxTrackHalf,
+      maxTrackHalf,
+    );
+    const safeOffset = totalOffset - targetSample.lateralOffset;
     const tRightX = -targetSample.tangent.z;
     const tRightZ = targetSample.tangent.x;
     this.scratchTarget.set(

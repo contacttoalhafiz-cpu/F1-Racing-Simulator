@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ROUTES } from '@/app/routes';
 import { Button } from '@/components/Button';
+import { SettingsPanel } from '@/features/settings/SettingsPage';
 import { GAME_CONFIG, type InspectionCameraMode } from '@/data/gameConfig';
 import { GameCanvas } from '@/game/engine/GameCanvas';
 import { buildTrackData } from '@/game/track/TrackBuilder';
@@ -59,6 +60,8 @@ export function TestSessionPage() {
   const setShowFps = useSessionStore((state) => state.setShowFps);
   const isPaused = useSessionStore((state) => state.isPaused);
   const setIsPaused = useSessionStore((state) => state.setIsPaused);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wasPausedBeforeSettings, setWasPausedBeforeSettings] = useState(false);
   const debugOverlayEnabled = useSessionStore((state) => state.debugOverlayEnabled);
   const setDebugOverlayEnabled = useSessionStore((state) => state.setDebugOverlayEnabled);
   const physicsDebugEnabled = useSessionStore((state) => state.physicsDebugEnabled);
@@ -305,7 +308,11 @@ export function TestSessionPage() {
                 size="md"
                 icon={<Settings size={14} />}
                 onMouseDown={preventFocus}
-                onClick={() => navigate(ROUTES.SETTINGS)}
+                onClick={() => {
+                  setWasPausedBeforeSettings(isPaused);
+                  setIsPaused(true);
+                  setSettingsOpen(true);
+                }}
               >
                 Settings
               </Button>
@@ -337,6 +344,18 @@ export function TestSessionPage() {
 
       <LeaderboardPanel />
       <AIDebugDrawer />
+
+      {settingsOpen && (
+        <div className="settings-overlay-backdrop" role="dialog" aria-label="Practice Settings">
+          <SettingsPanel
+            context="free-practice"
+            onClose={() => {
+              setSettingsOpen(false);
+              setIsPaused(wasPausedBeforeSettings);
+            }}
+          />
+        </div>
+      )}
 
       {developerMode && debugOverlayEnabled && (
         <aside className="test-session__debug-drawer" aria-label="Cockpit Debug Inspector">

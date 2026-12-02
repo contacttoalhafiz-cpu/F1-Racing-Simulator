@@ -157,7 +157,7 @@ export class RaceSessionController {
   }
 
   public step(
-    dt: number,
+    rawDt: number,
     standings: RaceStandingEntry[],
     metaMap: Map<string, { teamName: string }>,
   ): RaceSessionSnapshot {
@@ -165,6 +165,8 @@ export class RaceSessionController {
       return this.getSnapshot();
     }
 
+    // Clamp frame delta to prevent tab-switch/hitch spikes from inflating raceElapsedSec
+    const dt = Math.min(Math.max(0, rawDt), 0.05);
     this.phaseElapsedSec += dt;
 
     switch (this.phase) {

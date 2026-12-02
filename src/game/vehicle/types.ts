@@ -68,6 +68,7 @@ export interface VehicleRigRefs {
   mirrorCameraRight: THREE.Group | null;
   mirrorLeftMaterial?: THREE.MeshBasicMaterial;
   mirrorRightMaterial?: THREE.MeshBasicMaterial;
+  brakeLightMaterial?: THREE.MeshStandardMaterial;
 }
 
 export interface CockpitDebugOverrides {

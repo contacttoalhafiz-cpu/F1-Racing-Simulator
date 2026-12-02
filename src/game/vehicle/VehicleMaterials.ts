@@ -17,6 +17,7 @@ export interface VehicleMaterialSet {
   mirrorRight: THREE.MeshBasicMaterial;
   steeringDisplay: THREE.MeshStandardMaterial;
   ledAccent: THREE.MeshStandardMaterial;
+  brakeLight: THREE.MeshStandardMaterial;
 }
 
 export interface VehicleLiveryColors {
@@ -110,7 +111,57 @@ export function createVehicleMaterials(livery?: VehicleLiveryColors): VehicleMat
       emissiveIntensity: 0.7,
       roughness: 0.3,
     }),
+    brakeLight: new THREE.MeshStandardMaterial({
+      color: '#7f1d1d',
+      emissive: '#ff1a1a',
+      emissiveIntensity: 0.06,
+      roughness: 0.22,
+      metalness: 0.15,
+      toneMapped: false,
+    }),
   };
+}
+
+export interface BrakeLightState {
+  active: boolean;
+  intensity: number;
+}
+
+/**
+ * Drives a vehicle's rear braking indicator material from actual applied service
+ * brake pressure with hysteresis and smooth decay to avoid flickering.
+ */
+export function updateBrakeLightMaterial(
+  material: THREE.MeshStandardMaterial | undefined,
+  brakePressure01: number,
+  dt: number,
+  enabled: boolean,
+  state: BrakeLightState,
+): void {
+  if (!material) return;
+  if (!enabled) {
+    state.active = false;
+    state.intensity = 0.04;
+    material.emissiveIntensity = 0.04;
+    material.color.set('#3f1515');
+    return;
+  }
+
+  // Hysteresis prevents flicker at tiny brake thresholds
+  if (state.active) {
+    if (brakePressure01 < 0.03) state.active = false;
+  } else if (brakePressure01 > 0.08) {
+    state.active = true;
+  }
+
+  const targetIntensity = state.active
+    ? 1.4 + Math.min(1, Math.max(0, brakePressure01)) * 2.4
+    : 0.06;
+  const rate = state.active ? 22 : 10;
+  const alpha = Math.min(1, rate * Math.max(0.001, dt));
+  state.intensity += (targetIntensity - state.intensity) * alpha;
+  material.emissiveIntensity = state.intensity;
+  material.color.set(state.active ? '#ef4444' : '#6b1c1c');
 }
 
 export function disposeVehicleMaterials(materials: VehicleMaterialSet): void {

@@ -18,6 +18,8 @@ export type MinimapMode = 'dynamic' | 'full' | 'off';
 export type MinimapOrientation = 'heading-up' | 'fixed';
 export type MirrorQuality = 'off' | 'low' | 'medium' | 'high';
 export type OpponentCountOption = 0 | 5 | 10 | 15 | 19;
+export type LeaderboardMode = 'compact' | 'full';
+export type LeaderboardGapMode = 'leader' | 'interval';
 
 export interface SettingsState {
   graphicsQuality: GraphicsQuality;
@@ -64,6 +66,9 @@ export interface SettingsState {
   playerGridPosition: number;
   aiMistakesEnabled: boolean;
   leaderboardVisible: boolean;
+  leaderboardMode: LeaderboardMode;
+  leaderboardGapMode: LeaderboardGapMode;
+  rearBrakingIndicatorsEnabled: boolean;
   mirrorQuality: MirrorQuality;
   aiDebugEnabled: boolean;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
@@ -110,6 +115,9 @@ export interface SettingsState {
   setPlayerGridPosition: (pos: number) => void;
   setAiMistakesEnabled: (enabled: boolean) => void;
   setLeaderboardVisible: (visible: boolean) => void;
+  setLeaderboardMode: (mode: LeaderboardMode) => void;
+  setLeaderboardGapMode: (mode: LeaderboardGapMode) => void;
+  setRearBrakingIndicatorsEnabled: (enabled: boolean) => void;
   setMirrorQuality: (quality: MirrorQuality) => void;
   setAiDebugEnabled: (enabled: boolean) => void;
   resetAiDefaults: () => void;
@@ -161,6 +169,9 @@ const DEFAULT_AI_SETTINGS = {
   playerGridPosition: 11,
   aiMistakesEnabled: true,
   leaderboardVisible: true,
+  leaderboardMode: 'compact' as LeaderboardMode,
+  leaderboardGapMode: 'interval' as LeaderboardGapMode,
+  rearBrakingIndicatorsEnabled: true,
   mirrorQuality: 'medium' as MirrorQuality,
   aiDebugEnabled: false,
 };
@@ -270,6 +281,10 @@ export const useSettingsStore = create<SettingsState>()(
         set({ playerGridPosition: Math.max(1, Math.min(20, Math.round(playerGridPosition))) }),
       setAiMistakesEnabled: (aiMistakesEnabled) => set({ aiMistakesEnabled }),
       setLeaderboardVisible: (leaderboardVisible) => set({ leaderboardVisible }),
+      setLeaderboardMode: (leaderboardMode) => set({ leaderboardMode }),
+      setLeaderboardGapMode: (leaderboardGapMode) => set({ leaderboardGapMode }),
+      setRearBrakingIndicatorsEnabled: (rearBrakingIndicatorsEnabled) =>
+        set({ rearBrakingIndicatorsEnabled }),
       setMirrorQuality: (mirrorQuality) => set({ mirrorQuality }),
       setAiDebugEnabled: (aiDebugEnabled) => set({ aiDebugEnabled }),
       resetAiDefaults: () => set(DEFAULT_AI_SETTINGS),

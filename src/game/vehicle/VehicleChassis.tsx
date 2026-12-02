@@ -230,9 +230,16 @@ export function VehicleChassis({ materials, shadowsEnabled }: VehicleChassisProp
         castShadow={shadowsEnabled}
       />
 
-      {/* Rear rain light housing */}
-      <mesh position={[0, 0.25, 2.38]} material={materials.ledAccent}>
-        <boxGeometry args={[0.055, 0.085, 0.045]} />
+      {/* Rear rain/warning light housing & braking indicator */}
+      <mesh position={[0, 0.25, 2.38]} material={materials.brakeLight}>
+        <boxGeometry args={[0.068, 0.095, 0.05]} />
+      </mesh>
+      {/* Subtle rear wing endplate braking indicator strips */}
+      <mesh position={[-0.49, 0.56, 2.37]} material={materials.brakeLight}>
+        <boxGeometry args={[0.022, 0.14, 0.025]} />
+      </mesh>
+      <mesh position={[0.49, 0.56, 2.37]} material={materials.brakeLight}>
+        <boxGeometry args={[0.022, 0.14, 0.025]} />
       </mesh>
     </group>
   );

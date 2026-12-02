@@ -4,6 +4,7 @@ import { buildTrackData } from '@/game/track/TrackBuilder';
 import { TRACK_CONFIG } from '@/game/track/TrackConfig';
 import { liveSyncDiagnostics, useSessionStore } from '@/store/useSessionStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useQuickRaceStore } from '@/store/useQuickRaceStore';
 import { useMemo, useState } from 'react';
 
 const SHIFT_LEDS = [
@@ -329,22 +330,29 @@ export function DrivingTelemetryCluster() {
 
 export function LeaderboardPanel() {
   const standings = useSessionStore((s) => s.standings);
+  const raceSnapshot = useSessionStore((s) => s.raceSnapshot);
+  const qrLaps = useQuickRaceStore((s) => s.laps);
   const hudVisible = useSettingsStore((s) => s.hudVisible);
   const leaderboardVisible = useSettingsStore((s) => s.leaderboardVisible);
+  const leaderboardMode = useSettingsStore((s) => s.leaderboardMode);
+  const leaderboardGapMode = useSettingsStore((s) => s.leaderboardGapMode);
+  const setLeaderboardGapMode = useSettingsStore((s) => s.setLeaderboardGapMode);
   const hudScale = useSettingsStore((s) => s.hudScale);
   const hudOpacity = useSettingsStore((s) => s.hudOpacity);
-  const developerMode = useSettingsStore((s) => s.developerMode);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(leaderboardMode === 'full');
 
-  if (!hudVisible || !leaderboardVisible || developerMode || standings.length <= 1) {
+  if (!hudVisible || !leaderboardVisible || standings.length <= 1) {
     return null;
   }
 
+  const isFull = expanded || leaderboardMode === 'full';
   const playerIdx = standings.findIndex((s) => s.isPlayer);
   const leaderLap = standings[0]?.lapNumber ?? 1;
+  const totalLaps = raceSnapshot ? qrLaps : null;
+  const raceStarted = (raceSnapshot?.raceElapsedSec ?? 0) > 0.15;
 
   let visibleEntries = standings;
-  if (!expanded && standings.length > 7) {
+  if (!isFull && standings.length > 7) {
     const start = Math.max(0, Math.min(standings.length - 6, Math.max(0, playerIdx - 3)));
     const slice = standings.slice(start, start + 6);
     visibleEntries = start > 0 ? [standings[0], ...slice] : slice;
@@ -361,36 +369,60 @@ export function LeaderboardPanel() {
       aria-label="Race Standings"
     >
       <div className="f1-leaderboard__header">
-        <span>POSITIONS · LAP {Math.max(1, leaderLap)}</span>
-        {standings.length > 7 && (
+        <span>
+          POSITIONS · LAP {Math.max(1, leaderLap)}
+          {totalLaps ? `/${totalLaps}` : ''}
+        </span>
+        <div className="f1-leaderboard__actions">
           <button
             type="button"
             className="f1-leaderboard__toggle"
-            onClick={() => setExpanded((e) => !e)}
+            onClick={() =>
+              setLeaderboardGapMode(leaderboardGapMode === 'leader' ? 'interval' : 'leader')
+            }
+            title="Toggle Gap to Leader / Interval"
           >
-            {expanded ? 'COMPACT' : `ALL (${standings.length})`}
+            {leaderboardGapMode === 'leader' ? 'GAP' : 'INT'}
           </button>
-        )}
+          {standings.length > 7 && (
+            <button
+              type="button"
+              className="f1-leaderboard__toggle"
+              onClick={() => setExpanded((e) => !e)}
+            >
+              {isFull ? 'COMPACT' : `ALL (${standings.length})`}
+            </button>
+          )}
+        </div>
       </div>
       <div className="f1-leaderboard__rows">
-        {visibleEntries.map((entry) => (
-          <div
-            key={entry.id}
-            className={`f1-leaderboard__row ${entry.isPlayer ? 'is-player' : ''}`}
-          >
-            <span className="f1-leaderboard__pos">{entry.position}</span>
-            <span
-              className="f1-leaderboard__bar"
-              style={{ backgroundColor: entry.teamColor }}
-            />
-            <span className="f1-leaderboard__abbr">{entry.abbr}</span>
-            <span className="f1-leaderboard__gap">
-              {entry.position === 1
-                ? 'LEADER'
-                : `+${entry.gapToLeaderSec.toFixed(1)}s`}
-            </span>
-          </div>
-        ))}
+        {visibleEntries.map((entry) => {
+          const isFinished = totalLaps !== null && entry.completedLaps >= totalLaps;
+          let gapText = '—';
+          if (entry.position === 1) {
+            gapText = isFinished ? 'WIN' : 'LEADER';
+          } else if (isFinished) {
+            gapText = 'FIN';
+          } else if (raceStarted) {
+            const val =
+              leaderboardGapMode === 'leader' ? entry.gapToLeaderSec : entry.intervalSec;
+            gapText = Number.isFinite(val) && val >= 0 ? `+${val.toFixed(1)}s` : '—';
+          }
+          return (
+            <div
+              key={entry.id}
+              className={`f1-leaderboard__row ${entry.isPlayer ? 'is-player' : ''}`}
+            >
+              <span className="f1-leaderboard__pos">{entry.position}</span>
+              <span
+                className="f1-leaderboard__bar"
+                style={{ backgroundColor: entry.teamColor }}
+              />
+              <span className="f1-leaderboard__abbr">{entry.abbr}</span>
+              <span className="f1-leaderboard__gap">{gapText}</span>
+            </div>
+          );
+        })}
       </div>
     </aside>
   );
