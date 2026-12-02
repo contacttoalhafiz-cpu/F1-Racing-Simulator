@@ -21,7 +21,7 @@ export const TRACK_CONFIG: TrackConfigData = {
   barrierOffset: 9.5,
   barrierHeight: 1.2,
   startFinishT: 0.032,
-  gridSlots: 10,
+  gridSlots: 20,
   controlPoints: [
     // Main straight (heading +X along Z = +318, ~920m long)
     [-378, 0, 318],

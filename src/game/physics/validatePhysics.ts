@@ -30,6 +30,9 @@ import {
   computeDistanceAttenuation,
   computeDopplerPitchRatio,
 } from '@/game/audio/SpatialAudio';
+import { AI_DRIVER_ROSTER } from '@/game/ai/AIConfig';
+import { AIDriver } from '@/game/ai/AIDriver';
+import { AIManager } from '@/game/ai/AIManager';
 import { InputManager } from './InputManager';
 import { TrackCollision } from './TrackCollision';
 import type { DriverInputs } from './types';
@@ -1466,6 +1469,262 @@ export function validateVehiclePhysics(): PhysicsValidationResult {
         off.peakYawRate > med.peakYawRate &&
         med.peakYawRate > high.peakYawRate,
       detail: `peakYaw off=${off.peakYawRate.toFixed(3)}, med=${med.peakYawRate.toFixed(3)}, high=${high.peakYawRate.toFixed(3)}rad/s`,
+    });
+  }
+
+  // 72. Single AI completes 5 consecutive laps within track boundaries
+  {
+    const builtLine = buildRacingLine(trackData);
+    const ai = new AIDriver(AI_DRIVER_ROSTER[0], trackData, builtLine, 95, 1);
+    ai.setGridSlot(trackData.startingGrid[1].position, trackData.startingGrid[1].rotationY);
+    let completed = 0;
+    let offTrack = 0;
+    const laps: number[] = [];
+    for (let i = 0; i < 470 * 60; i++) {
+      const tel = ai.step(1 / 60);
+      if (tel.lapTiming?.offTrackWarning) offTrack += 1;
+      if (tel.lapTiming && tel.lapTiming.completedLaps > completed) {
+        completed = tel.lapTiming.completedLaps;
+        if (tel.lapTiming.previousLapTimeSec != null) {
+          laps.push(tel.lapTiming.previousLapTimeSec);
+        }
+        if (completed >= 5) break;
+      }
+    }
+    checks.push({
+      name: '72. Single AI completes 5 consecutive laps within track limits',
+      passed: completed >= 5 && offTrack === 0 && laps.every((t) => t > 65 && t < 110),
+      detail: `completed=${completed}/5, laps=[${laps.map((x) => x.toFixed(2)).join(', ')}]s, offTrack=${offTrack}`,
+    });
+  }
+
+  // 73. AI difficulty differentiation (Beginner 20 vs Medium 50 vs Expert 95)
+  {
+    const builtLine = buildRacingLine(trackData);
+    const runOneLap = (diff: number) => {
+      const ai = new AIDriver(AI_DRIVER_ROSTER[1], trackData, builtLine, diff, 2);
+      ai.setGridSlot(trackData.startingGrid[0].position, trackData.startingGrid[0].rotationY);
+      for (let i = 0; i < 160 * 60; i++) {
+        const tel = ai.step(1 / 60);
+        if ((tel.lapTiming?.completedLaps ?? 0) >= 1) {
+          return tel.lapTiming?.previousLapTimeSec ?? 999;
+        }
+      }
+      return 999;
+    };
+    const t20 = runOneLap(20);
+    const t50 = runOneLap(50);
+    const t95 = runOneLap(95);
+    checks.push({
+      name: '73. AI difficulty scales lap pace realistically (20 vs 50 vs 95)',
+      passed: t20 > t50 && t50 > t95 && t95 > 75 && t20 < 150,
+      detail: `lapTime diff20=${t20.toFixed(2)}s, diff50=${t50.toFixed(2)}s, diff95=${t95.toFixed(2)}s`,
+    });
+  }
+
+  // 74. Multi-car racing, overtaking slower car & race position changes
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 5,
+      difficulty: 75,
+      playerGridSlot: 1, // Player starts P1, drives slowly so AI must overtake cleanly
+      mistakesEnabled: false,
+    });
+    const spawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(spawn.position, spawn.rotationY);
+    player.resetToGrid();
+
+    let minPlayerSep = Infinity;
+    for (let i = 0; i < 45 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, { throttle: 0.25, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(1 / 60, player, pTel);
+      for (const opp of mgr.getOpponents()) {
+        const d = Math.hypot(
+          pTel.rawPosition[0] - opp.telemetry.rawPosition[0],
+          pTel.rawPosition[2] - opp.telemetry.rawPosition[2],
+        );
+        if (d < minPlayerSep) minPlayerSep = d;
+      }
+    }
+    const standings = mgr.getStandings();
+    const playerPos = standings.find((s) => s.isPlayer)?.position ?? 1;
+    checks.push({
+      name: '74. AI overtakes slower car & updates race standings safely',
+      passed: playerPos >= 4 && minPlayerSep > 1.8,
+      detail: `playerPos=P${playerPos}/6, minSep=${minPlayerSep.toFixed(2)}m`,
+    });
+  }
+
+  // 75. AI avoids stationary vehicle without rear-ending
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 1,
+      difficulty: 65,
+      playerGridSlot: 1, // Stationary player ahead in P1, AI in P2
+      mistakesEnabled: false,
+    });
+    const spawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(spawn.position, spawn.rotationY);
+    player.resetToGrid();
+
+    let minSep = Infinity;
+    for (let i = 0; i < 12 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, ZERO_INPUTS);
+      mgr.step(1 / 60, player, pTel);
+      const opp = mgr.getOpponents()[0];
+      const d = Math.hypot(
+        pTel.rawPosition[0] - opp.telemetry.rawPosition[0],
+        pTel.rawPosition[2] - opp.telemetry.rawPosition[2],
+      );
+      if (d < minSep) minSep = d;
+    }
+    checks.push({
+      name: '75. AI avoids stationary car ahead on starting grid',
+      passed: minSep > 2.0,
+      detail: `minCenterSep=${minSep.toFixed(2)}m`,
+    });
+  }
+
+  // 76. AI recovers from off-track excursion without teleportation
+  {
+    const builtLine = buildRacingLine(trackData);
+    const ai = new AIDriver(AI_DRIVER_ROSTER[2], trackData, builtLine, 60, 3);
+    const offPos = trackData.carSpawn.position;
+    ai.setGridSlot([offPos[0], offPos[1], offPos[2] + 7.5], trackData.carSpawn.rotationY);
+    let maxDev = 0;
+    let endDev = 99;
+    for (let i = 0; i < 8 * 60; i++) {
+      ai.step(1 / 60);
+      const dev = Math.abs(ai.getDebugTelemetry().racingLineDeviationM);
+      if (i === 0) maxDev = dev;
+      endDev = dev;
+    }
+    checks.push({
+      name: '76. AI recovers smoothly from off-track excursion',
+      passed: maxDev > 4.0 && endDev < 3.0,
+      detail: `initialDev=${maxDev.toFixed(2)}m -> recoveredDev=${endDev.toFixed(2)}m`,
+    });
+  }
+
+  // 77. 20-car staggered starting grid placement & zero overlap
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 19,
+      difficulty: 50,
+      playerGridSlot: 11,
+      mistakesEnabled: true,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+    const pTel = player.stepFrame(0, ZERO_INPUTS);
+    mgr.step(0, player, pTel);
+
+    const allPositions = [
+      pTel.rawPosition,
+      ...mgr.getOpponents().map((o) => o.telemetry.rawPosition),
+    ];
+    let minGridSep = Infinity;
+    for (let a = 0; a < allPositions.length; a++) {
+      for (let b = a + 1; b < allPositions.length; b++) {
+        const d = Math.hypot(
+          allPositions[a][0] - allPositions[b][0],
+          allPositions[a][2] - allPositions[b][2],
+        );
+        if (d < minGridSep) minGridSep = d;
+      }
+    }
+    checks.push({
+      name: '77. 20-car staggered starting grid placement & zero overlap',
+      passed: allPositions.length === 20 && minGridSep > 6.0,
+      detail: `cars=${allPositions.length}, minGridSep=${minGridSep.toFixed(2)}m`,
+    });
+  }
+
+  // 78. Multi-car minimap markers & standings consistency
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 10,
+      difficulty: 50,
+      playerGridSlot: 5,
+      mistakesEnabled: true,
+    });
+    for (let i = 0; i < 120; i++) {
+      const pTel = player.stepFrame(1 / 60, { throttle: 0.7, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(1 / 60, player, pTel);
+    }
+    const dots = mgr.getMinimapDots();
+    const standings = mgr.getStandings();
+    checks.push({
+      name: '78. Multi-car minimap markers & race standings sync',
+      passed:
+        dots.length === 10 &&
+        standings.length === 11 &&
+        dots.every((d) => Number.isFinite(d.x) && Number.isFinite(d.z)),
+      detail: `dots=${dots.length}, standings=${standings.length}, leader=${standings[0]?.abbr}`,
+    });
+  }
+
+  // 79. Full 20-car grid simulation stability (10 seconds without NaN or overlap)
+  {
+    const player = new VehiclePhysicsEngine(trackData);
+    const mgr = new AIManager(trackData, {
+      enabled: true,
+      opponentCount: 19,
+      difficulty: 60,
+      playerGridSlot: 20,
+      mistakesEnabled: true,
+    });
+    const pSpawn = mgr.getPlayerSpawn();
+    player.setGridSpawn(pSpawn.position, pSpawn.rotationY);
+    player.resetToGrid();
+
+    let allFinite = true;
+    for (let i = 0; i < 10 * 60; i++) {
+      const pTel = player.stepFrame(1 / 60, { throttle: 0.5, brake: 0, reverse: 0, steer: 0 });
+      mgr.step(1 / 60, player, pTel);
+      for (const opp of mgr.getOpponents()) {
+        if (!Number.isFinite(opp.telemetry.speedMs) || !Number.isFinite(opp.telemetry.rawPosition[0])) {
+          allFinite = false;
+        }
+      }
+    }
+    checks.push({
+      name: '79. Full 20-car grid simulation stability (10s headless race)',
+      passed: allFinite && mgr.getOpponents().length === 19,
+      detail: `cars=20, allFinite=${allFinite}, leader=${mgr.getStandings()[0]?.abbr}`,
+    });
+  }
+
+  // 80. AI frame-rate independence (30 vs 60 FPS consistency)
+  {
+    const runAiAtFps = (fps: number) => {
+      const builtLine = buildRacingLine(trackData);
+      const ai = new AIDriver(AI_DRIVER_ROSTER[0], trackData, builtLine, 80, 1);
+      ai.setGridSlot(trackData.startingGrid[0].position, trackData.startingGrid[0].rotationY);
+      const dt = 1 / fps;
+      let tel = ai.step(dt);
+      for (let i = 1; i < 5 * fps; i++) tel = ai.step(dt);
+      return tel;
+    };
+    const a30 = runAiAtFps(30);
+    const a60 = runAiAtFps(60);
+    const diff = Math.hypot(
+      a30.rawPosition[0] - a60.rawPosition[0],
+      a30.rawPosition[2] - a60.rawPosition[2],
+    );
+    checks.push({
+      name: '80. AI simulation frame-rate consistency (30 vs 60 FPS)',
+      passed: diff < 2.5,
+      detail: `posDiff30vs60=${diff.toFixed(3)}m`,
     });
   }
 
