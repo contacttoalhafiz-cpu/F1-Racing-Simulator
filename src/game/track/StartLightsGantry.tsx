@@ -80,3 +80,5 @@ export function StartLightsGantry({ trackData }: StartLightsGantryProps) {
   );
 }
 
+export default StartLightsGantry;
+
